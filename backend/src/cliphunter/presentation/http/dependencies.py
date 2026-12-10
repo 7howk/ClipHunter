@@ -31,11 +31,6 @@ async def get_current_user(request: Request) -> UserOutput:
 CurrentUser = Annotated[UserOutput, Depends(get_current_user)]
 
 
-def get_highlight_min_score(request: Request) -> int:
-    score: int = request.app.state.settings.highlight_min_score
-    return score
-
-
 def get_storage(request: Request) -> ObjectStorage | None:
     storage: ObjectStorage | None = request.app.state.storage
     return storage

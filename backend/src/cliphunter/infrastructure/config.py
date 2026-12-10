@@ -48,14 +48,17 @@ class Settings(BaseSettings):
     worker_processing_concurrency: int = Field(default=2, ge=1, le=16)
     worker_import_concurrency: int = Field(default=2, ge=1, le=16)
     worker_clip_concurrency: int = Field(default=3, ge=1, le=16)
-    transcription_concurrency: int = Field(default=4, ge=1, le=16)
-    ranking_concurrency: int = Field(default=3, ge=1, le=16)
+    transcription_concurrency: int = Field(default=3, ge=1, le=16)
+    ranking_concurrency: int = Field(default=2, ge=1, le=16)
     ytdlp_format: str = Field(default="bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", min_length=1)
     ytdlp_cookies_file: Path | None = None
     ytdlp_concurrent_fragments: int = Field(default=8, ge=1, le=32)
     groq_api_key: SecretStr | None = None
     groq_stt_model: str = Field(default="whisper-large-v3-turbo", min_length=1)
     groq_llm_model: str = Field(default="openai/gpt-oss-120b", min_length=1)
+    # Comma-separated models tried in order once the primary model's quota is spent.
+    groq_stt_fallback_models: str = "whisper-large-v3"
+    groq_llm_fallback_models: str = "openai/gpt-oss-20b"
     groq_timeout_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
 
     @field_validator("ytdlp_cookies_file", mode="before")
@@ -98,6 +101,10 @@ class Settings(BaseSettings):
         ):
             raise ValueError("Для S3 требуются S3_ACCESS_KEY и S3_SECRET_KEY")
         return self
+
+    @staticmethod
+    def model_list(value: str) -> list[str]:
+        return [item.strip() for item in value.split(",") if item.strip()]
 
     @field_validator("database_url")
     @classmethod

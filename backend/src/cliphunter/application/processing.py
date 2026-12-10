@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -24,6 +24,15 @@ from cliphunter.domain.repositories import VideoClaim
 
 logger = logging.getLogger(__name__)
 StageReporter = Callable[[ProcessingStage], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class ProcessingHooks:
+    """Callbacks bound to the worker's claim: progress and a durable transcript checkpoint."""
+
+    report_stage: StageReporter
+    load_transcript: Callable[[], Awaitable[list[TranscriptSegment]]]
+    save_transcript: Callable[[Sequence[TranscriptSegment]], Awaitable[None]]
 
 
 class AnalysisFailed(Exception):
@@ -48,7 +57,7 @@ class StartVideoProcessing:
             clips = await self.uow.clips.list_for_video(video.id)
             await self.uow.storage_cleanup.enqueue(clip_storage_keys(clips))
             await self.uow.highlights.delete_for_video(video.id)
-            await self.uow.transcripts.delete_for_video(video.id)
+            # The transcript stays: a retry reuses it instead of spending speech quota again.
             await self.uow.processing_queue.reset(video.id)
             await self.uow.videos.save(video)
             await self.uow.commit()
@@ -65,14 +74,12 @@ class VideoProcessingWorker:
     def __init__(
         self,
         uow_factory: Callable[[], UnitOfWork],
-        analyze: Callable[[Video, StageReporter], Coroutine[Any, Any, ProcessingResult]],
+        analyze: Callable[[Video, ProcessingHooks], Coroutine[Any, Any, ProcessingResult]],
         *,
-        min_score: int,
         timeout: float,
     ) -> None:
         self.uow_factory = uow_factory
         self.analyze = analyze
-        self.min_score = min_score
         self.timeout = timeout
 
     async def run_once(self) -> bool:
@@ -125,8 +132,21 @@ class VideoProcessingWorker:
                 await uow.videos.save(video)
                 await uow.commit()
 
+        async def load_transcript() -> list[TranscriptSegment]:
+            async with self.uow_factory() as uow:
+                return await uow.transcripts.list_for_video(claim.video.id)
+
+        async def save_transcript(segments: Sequence[TranscriptSegment]) -> None:
+            async with self.uow_factory() as uow:
+                if await uow.processing_queue.lock_claimed_video(claim) is None:
+                    raise LeaseLost
+                await uow.transcripts.delete_for_video(claim.video.id)
+                await uow.transcripts.add_many(segments)
+                await uow.commit()
+
+        hooks = ProcessingHooks(report_stage, load_transcript, save_transcript)
         try:
-            return await self.analyze(claim.video, report_stage)
+            return await self.analyze(claim.video, hooks)
         except (AnalysisFailed, LeaseLost, TimeoutError):
             raise
         except Exception as exc:
@@ -147,10 +167,12 @@ class VideoProcessingWorker:
             if result is None:
                 video.fail_processing(error)
             else:
-                highlights = [item for item in result.highlights if item.score >= self.min_score]
-                await uow.transcripts.add_many(result.segments)
-                await uow.highlights.add_many(highlights)
-                video.complete_processing(has_highlights=bool(highlights))
+                # Every scored moment is kept; each user's threshold filters on reading.
+                if result.segments:
+                    await uow.transcripts.delete_for_video(video.id)
+                    await uow.transcripts.add_many(result.segments)
+                await uow.highlights.add_many(result.highlights)
+                video.complete_processing(has_highlights=bool(result.highlights))
             await uow.videos.save(video)
             await uow.processing_queue.reset(video.id)
             await uow.commit()

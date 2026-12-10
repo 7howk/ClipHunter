@@ -13,7 +13,6 @@ from cliphunter.application.videos import DeleteVideo, GetVideo, GetVideoStatus
 from cliphunter.presentation.http.dependencies import (
     CurrentUser,
     Transaction,
-    get_highlight_min_score,
     get_upload_video,
 )
 
@@ -55,15 +54,18 @@ async def start_processing(video_id: UUID, user: CurrentUser, uow: Transaction) 
 
 
 @router.get(
-    "/{video_id}/highlights", response_model=HighlightList, summary="Получить хайлайты видео"
+    "/{video_id}/highlights",
+    response_model=HighlightList,
+    summary="Получить хайлайты видео",
+    description="Без min_score применяется порог из настроек пользователя.",
 )
 async def list_video_highlights(
     video_id: UUID,
     user: CurrentUser,
     uow: Transaction,
-    min_score: Annotated[int, Depends(get_highlight_min_score)],
+    min_score: Annotated[int | None, Query(ge=0, le=100)] = None,
 ) -> HighlightList:
-    return await ListVideoHighlights(uow, min_score).execute(user.id, video_id)
+    return await ListVideoHighlights(uow).execute(user.id, video_id, min_score=min_score)
 
 
 @router.post(

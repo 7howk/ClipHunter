@@ -42,6 +42,7 @@ def to_user(model: UserModel) -> User:
         id=model.id,
         username=model.username,
         password_hash=model.password_hash,
+        min_score=model.min_score,
         created_at=model.created_at,
     )
 
@@ -62,6 +63,18 @@ class SqlAlchemyUserRepository:
             select(UserModel).where(func.lower(UserModel.username) == username.lower())
         )
         return None if model is None else to_user(model)
+
+    async def get(self, user_id: UUID) -> User | None:
+        model = await self.session.get(UserModel, user_id)
+        return None if model is None else to_user(model)
+
+    async def save(self, user: User) -> None:
+        model = await self.session.get(UserModel, user.id)
+        if model is None:
+            raise RuntimeError("Cannot save a user that was not loaded")
+        model.password_hash = user.password_hash
+        model.min_score = user.min_score
+        await self.session.flush()
 
 
 class SqlAlchemySessionRepository:
@@ -92,6 +105,14 @@ class SqlAlchemySessionRepository:
     async def delete(self, token_hash: str) -> None:
         await self.session.execute(
             delete(UserSessionModel).where(UserSessionModel.token_hash == token_hash)
+        )
+
+    async def delete_others(self, user_id: UUID, keep_token_hash: str) -> None:
+        await self.session.execute(
+            delete(UserSessionModel).where(
+                UserSessionModel.user_id == user_id,
+                UserSessionModel.token_hash != keep_token_hash,
+            )
         )
 
 
@@ -277,6 +298,23 @@ class SqlAlchemyTranscriptRepository:
     async def add_many(self, segments: Sequence[TranscriptSegment]) -> None:
         self.session.add_all(TranscriptSegmentModel(**vars(segment)) for segment in segments)
         await self.session.flush()
+
+    async def list_for_video(self, video_id: UUID) -> list[TranscriptSegment]:
+        stmt = (
+            select(TranscriptSegmentModel)
+            .where(TranscriptSegmentModel.video_id == video_id)
+            .order_by(TranscriptSegmentModel.start_time, TranscriptSegmentModel.end_time)
+        )
+        return [
+            TranscriptSegment(
+                id=model.id,
+                video_id=model.video_id,
+                start_time=model.start_time,
+                end_time=model.end_time,
+                text=model.text,
+            )
+            for model in await self.session.scalars(stmt)
+        ]
 
     async def delete_for_video(self, video_id: UUID) -> None:
         await self.session.execute(

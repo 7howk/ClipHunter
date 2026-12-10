@@ -82,6 +82,12 @@ class MemoryUserRepository:
                 return deepcopy(user)
         return None
 
+    async def get(self, user_id: UUID) -> User | None:
+        return deepcopy(self.db.users.get(user_id))
+
+    async def save(self, user: User) -> None:
+        self.db.users[user.id] = deepcopy(user)
+
 
 class MemorySessionRepository:
     def __init__(self, db: MemoryDb) -> None:
@@ -98,6 +104,11 @@ class MemorySessionRepository:
 
     async def delete(self, token_hash: str) -> None:
         self.db.sessions.pop(token_hash, None)
+
+    async def delete_others(self, user_id: UUID, keep_token_hash: str) -> None:
+        for token_hash, (owner, _) in list(self.db.sessions.items()):
+            if owner == user_id and token_hash != keep_token_hash:
+                del self.db.sessions[token_hash]
 
 
 class MemoryProjectRepository:

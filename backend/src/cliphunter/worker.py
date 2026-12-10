@@ -14,8 +14,8 @@ from cliphunter.application.imports import VideoImportWorker
 from cliphunter.application.pipeline import AnalyzeVideo
 from cliphunter.application.processing import (
     AnalysisFailed,
+    ProcessingHooks,
     ProcessingResult,
-    StageReporter,
     VideoProcessingWorker,
 )
 from cliphunter.application.storage_cleanup import StorageCleanupWorker
@@ -31,7 +31,7 @@ from cliphunter.infrastructure.uploads import FFprobeVideoInspector
 logger = logging.getLogger(__name__)
 
 
-async def unavailable_analysis(_: Video, __: StageReporter) -> ProcessingResult:
+async def unavailable_analysis(_: Video, __: ProcessingHooks) -> ProcessingResult:
     raise AnalysisFailed("Сервис обработки не настроен. Обратитесь к администратору.")
 
 
@@ -67,6 +67,8 @@ async def run(settings: Settings, *, groq_transport: AsyncBaseTransport | None =
                 client,
                 stt_model=settings.groq_stt_model,
                 llm_model=settings.groq_llm_model,
+                stt_fallbacks=Settings.model_list(settings.groq_stt_fallback_models),
+                llm_fallbacks=Settings.model_list(settings.groq_llm_fallback_models),
                 ranking_concurrency=settings.ranking_concurrency,
             )
             analyze = (
@@ -83,7 +85,6 @@ async def run(settings: Settings, *, groq_transport: AsyncBaseTransport | None =
             video_worker = VideoProcessingWorker(
                 uow_factory,
                 analyze,
-                min_score=settings.highlight_min_score,
                 timeout=settings.processing_timeout_seconds,
             )
             clip_worker = ClipGenerationWorker(
