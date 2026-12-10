@@ -131,17 +131,15 @@ async def test_pipeline_aligns_chunks_and_resolves_highlight_on_transcript() -> 
 
 
 @pytest.mark.parametrize(
-    ("override", "error"),
+    "override",
     [
-        ({"score": 101}, "некорректный результат"),
-        ({"category": "unknown"}, "некорректный результат"),
-        ({"end_segment": 2}, "некорректные границы"),
-        ({"start_segment": 1, "end_segment": 0}, "некорректные границы"),
-        ({"start_time": 0}, "некорректный результат"),
-        ({"title": "Неверный\0текст"}, "некорректный результат"),
+        {"score": 101},
+        {"category": "unknown"},
+        {"start_time": 0},
+        {"title": "Неверный\0текст"},
     ],
 )
-async def test_rank_rejects_invalid_llm_output(override: dict[str, str | int], error: str) -> None:
+async def test_rank_rejects_invalid_llm_output(override: dict[str, str | int]) -> None:
     video = make_video(title="Pipeline")
     segments = [
         TranscriptSegment(video_id=video.id, start_time=start, end_time=start + 1, text="Тест")
@@ -150,8 +148,54 @@ async def test_rank_rejects_invalid_llm_output(override: dict[str, str | int], e
     transport = MockTransport(lambda _: choice([candidate(**override)]))
     async with AsyncClient(base_url=BASE_URL, transport=transport) as client:
         groq = GroqAnalysis(client, stt_model=STT, llm_model=LLM)
-        with pytest.raises(AnalysisFailed, match=error):
+        with pytest.raises(AnalysisFailed, match="некорректный результат"):
             await groq.rank(segments)
+
+
+@pytest.mark.parametrize("override", [{"end_segment": 2}, {"start_segment": 1, "end_segment": 0}])
+async def test_rank_skips_moments_with_invalid_boundaries(override: dict[str, int]) -> None:
+    video = make_video(title="Pipeline")
+    segments = [
+        TranscriptSegment(video_id=video.id, start_time=start, end_time=start + 1, text="Тест")
+        for start in (0, 2)
+    ]
+    transport = MockTransport(lambda _: choice([candidate(**override), candidate()]))
+    async with AsyncClient(base_url=BASE_URL, transport=transport) as client:
+        groq = GroqAnalysis(client, stt_model=STT, llm_model=LLM)
+        highlights = await groq.rank(segments)
+    assert [(item.start_time, item.end_time) for item in highlights] == [(0, 3)]
+
+
+async def test_schema_failures_are_retried_and_a_bad_batch_is_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("cliphunter.infrastructure.groq.MAX_LLM_TRANSCRIPT_BYTES", 200)
+    video = make_video(title="Pipeline")
+    segments = [
+        TranscriptSegment(
+            video_id=video.id, start_time=index * 2, end_time=index * 2 + 1, text=text
+        )
+        for index, text in enumerate(["Первая реплика ряда " * 4, "Вторая реплика ряда " * 4])
+    ]
+    calls: list[str] = []
+
+    def handle(request: Request) -> Response:
+        transcript = json.loads(json.loads(request.content)["messages"][1]["content"])
+        batch = "first" if transcript[0]["id"] == 0 else "second"
+        calls.append(batch)
+        failed = {"error": {"code": "json_validate_failed", "message": "schema"}}
+        if batch == "first" and calls.count("first") == 1:
+            return Response(400, json=failed)
+        if batch == "second":
+            return Response(400, json=failed)
+        return choice([candidate(start_segment=0, end_segment=0)])
+
+    async with AsyncClient(base_url=BASE_URL, transport=MockTransport(handle)) as client:
+        groq = GroqAnalysis(client, stt_model=STT, llm_model=LLM)
+        highlights = await groq.rank(segments)
+    assert [(item.start_time, item.end_time) for item in highlights] == [(0, 1)]
+    # The first batch succeeded on retry; the second gave up after its retries.
+    assert calls.count("first") == 2 and calls.count("second") == 3
 
 
 class FakeClock:

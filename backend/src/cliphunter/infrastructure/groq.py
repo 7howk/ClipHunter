@@ -36,6 +36,23 @@ logger = logging.getLogger(__name__)
 DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
 
 
+class InvalidModelOutput(AnalysisFailed):
+    """The model answered, but not in the required shape; another try may succeed."""
+
+
+# Groq answers 400 with these codes when generated JSON does not match the schema.
+OUTPUT_ERROR_CODES = {"json_validate_failed", "output_parse_failed"}
+OUTPUT_RETRIES = 2
+
+
+def is_output_error(response: Response) -> bool:
+    try:
+        error = response.json().get("error", {})
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(error, dict) and error.get("code") in OUTPUT_ERROR_CODES
+
+
 def parse_reset(value: str | None) -> float | None:
     """Groq reset headers look like `7.66s`, `2m59.56s` or `1h2m`."""
     if not value:
@@ -226,9 +243,14 @@ class GroqAnalysis:
         batches = list(transcript_batches(segments))
         slots = asyncio.Semaphore(self.ranking_concurrency)
 
-        async def rank_batch(transcript: str) -> Ranking:
+        async def rank_batch(transcript: str) -> Ranking | None:
             async with slots:
-                return await self._rank_batch(transcript)
+                try:
+                    return await self._rank_batch(transcript)
+                except InvalidModelOutput:
+                    # One malformed answer must not sink a whole stream: skip this part.
+                    logger.warning("Skipping a transcript batch after invalid model output")
+                    return None
 
         # Long streams make dozens of batches: rank several at once, merge in order.
         try:
@@ -236,15 +258,20 @@ class GroqAnalysis:
                 rankings = [tasks.create_task(rank_batch(batch[2])) for batch in batches]
         except ExceptionGroup as group:
             raise group.exceptions[0] from None
-        for (start, stop, _), task in zip(batches, rankings, strict=True):
-            ranking = task.result()
+        results = [task.result() for task in rankings]
+        if batches and all(result is None for result in results):
+            raise AnalysisFailed("Сервис поиска моментов вернул некорректный результат.")
+        for (start, stop, _), ranking in zip(batches, results, strict=True):
+            if ranking is None:
+                continue
             for item in ranking.highlights:
                 first, last = item.start_segment, item.end_segment
                 if not start <= first <= last < stop:
-                    raise AnalysisFailed("Сервис поиска моментов вернул некорректные границы.")
+                    logger.warning("Skipping a highlight with out-of-batch boundaries")
+                    continue
                 start_time, end_time = segments[first].start_time, segments[last].end_time
                 if end_time <= start_time:
-                    raise AnalysisFailed("Сервис поиска моментов вернул некорректные границы.")
+                    continue
                 previous = highlights.get((first, last))
                 if previous is None or item.score > previous.score:
                     highlights[first, last] = Highlight(
@@ -287,7 +314,9 @@ class GroqAnalysis:
             response = ChatResponse.model_validate_json(body)
             return Ranking.model_validate_json(response.choices[0].message.content)
         except ValidationError:
-            raise AnalysisFailed("Сервис поиска моментов вернул некорректный результат.") from None
+            raise InvalidModelOutput(
+                "Сервис поиска моментов вернул некорректный результат."
+            ) from None
 
     async def _request(
         self, send: Callable[[str], Awaitable[Response]], models: Sequence[str]
@@ -296,6 +325,7 @@ class GroqAnalysis:
         for model in models:
             limits = self.limits.setdefault(model, ModelLimits())
             failures = 0
+            output_errors = 0
             while limits.usable(time.monotonic()):
                 pause = limits.paused_until - time.monotonic()
                 if pause > 0:
@@ -317,6 +347,12 @@ class GroqAnalysis:
                         break
                     await asyncio.sleep(wait)
                     continue
+                if status == 400 and is_output_error(response):
+                    output_errors += 1
+                    if output_errors <= OUTPUT_RETRIES:
+                        continue
+                    logger.warning("Groq model %s keeps producing invalid output", model)
+                    break
                 if status == 413:
                     raise AnalysisFailed("Часть аудио превышает допустимый размер для расшифровки.")
                 if status in (401, 403):
@@ -327,4 +363,6 @@ class GroqAnalysis:
                 if failures >= MAX_ATTEMPTS:
                     raise AnalysisFailed("Сервис обработки временно недоступен. Попробуйте снова.")
                 await asyncio.sleep(2.0**failures)
+        if output_errors:
+            raise InvalidModelOutput("Сервис поиска моментов вернул некорректный результат.")
         raise AnalysisFailed(QUOTA_EXHAUSTED)
