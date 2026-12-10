@@ -1,14 +1,18 @@
 import { FileVideo, Upload, X } from 'lucide-react';
 import { useId, useState, type DragEvent, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
 
 import {
   ALLOWED_VIDEO_EXTENSIONS,
   MAX_UPLOAD_SIZE_MB,
   MAX_VIDEO_DURATION_SECONDS,
-  routes,
 } from '@/shared/config';
-import { formatBytes, formatTimecode, useObjectUrl } from '@/shared/lib';
+import {
+  formatBytes,
+  formatDurationLimit,
+  formatSizeLimitMb,
+  formatTimecode,
+  useObjectUrl,
+} from '@/shared/lib';
 import { Button, Notice } from '@/shared/ui';
 
 import {
@@ -18,15 +22,21 @@ import {
 } from '../lib/validateVideoFile';
 import { UPLOAD_STAGE_LABELS, useUploadVideo } from '../model/useUploadVideo';
 
-import styles from './UploadVideoForm.module.css';
+import styles from './AddVideoForm.module.css';
 
 const ACCEPT = ALLOWED_VIDEO_EXTENSIONS.map((ext) => `.${ext}`).join(',') + ',video/*';
 
-export function UploadVideoForm() {
-  const navigate = useNavigate();
+interface UploadVideoFormProps {
+  projectId: string;
+  /** Видео создано и отправлено в обработку. */
+  onAdded?: (videoId: string) => void;
+}
+
+/** Загрузка файла: создаёт видео в проекте, отправляет файл и запускает анализ. */
+export function UploadVideoForm({ projectId, onAdded }: UploadVideoFormProps) {
   const inputId = useId();
   const titleId = useId();
-  const { run, stage, error, busy } = useUploadVideo();
+  const { run, stage, error, busy } = useUploadVideo(projectId);
 
   const [file, setFile] = useState<File | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
@@ -62,8 +72,10 @@ export function UploadVideoForm() {
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!file || busy) return;
-    const projectId = await run({ file, title: title.trim() || titleFromFileName(file.name) });
-    if (projectId) navigate(routes.project(projectId));
+    const videoId = await run({ file, title: title.trim() || titleFromFileName(file.name) });
+    if (!videoId) return;
+    clear();
+    onAdded?.(videoId);
   };
 
   return (
@@ -83,8 +95,8 @@ export function UploadVideoForm() {
           <Upload className={styles.dropIcon} aria-hidden="true" />
           <span className={styles.dropTitle}>Перетащите запись сюда или выберите файл</span>
           <span className={styles.dropHint}>
-            {ALLOWED_VIDEO_EXTENSIONS.join(', ')} до {MAX_UPLOAD_SIZE_MB} МБ и не длиннее{' '}
-            {Math.round(MAX_VIDEO_DURATION_SECONDS / 60)} минут
+            {ALLOWED_VIDEO_EXTENSIONS.join(', ')} до {formatSizeLimitMb(MAX_UPLOAD_SIZE_MB)} и не
+            длиннее {formatDurationLimit(MAX_VIDEO_DURATION_SECONDS)}
           </span>
           <input
             id={inputId}
@@ -135,7 +147,7 @@ export function UploadVideoForm() {
 
       <div className={styles.field}>
         <label htmlFor={titleId} className={styles.label}>
-          Название проекта
+          Название видео
         </label>
         <input
           id={titleId}

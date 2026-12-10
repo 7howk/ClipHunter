@@ -39,3 +39,20 @@ export function plural(count: number, forms: readonly [string, string, string]):
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
   return forms[2];
 }
+
+/** Лимит размера для подписи: 20480 → «20 ГБ», 500 → «500 МБ». */
+export function formatSizeLimitMb(megabytes: number): string {
+  if (megabytes < 1024) return `${megabytes} МБ`;
+  const gigabytes = Math.round((megabytes / 1024) * 10) / 10;
+  return `${String(gigabytes).replace('.', ',')} ГБ`;
+}
+
+/** Лимит длительности для подписи: 43200 → «12 часов», 1800 → «30 минут». */
+export function formatDurationLimit(seconds: number): string {
+  if (seconds >= 3600) {
+    const hours = Math.round((seconds / 3600) * 10) / 10;
+    return `${String(hours).replace('.', ',')} ${plural(Math.floor(hours), ['час', 'часа', 'часов'])}`;
+  }
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${minutes} ${plural(minutes, ['минута', 'минуты', 'минут'])}`;
+}

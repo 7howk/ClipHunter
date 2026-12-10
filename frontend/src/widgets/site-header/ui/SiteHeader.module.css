@@ -40,8 +40,20 @@
   text-decoration: underline;
 }
 
-.cta {
+.account {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.username {
+  max-width: 16ch;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 760px) {
@@ -49,7 +61,12 @@
     display: none;
   }
 
-  .cta {
+  .account {
     margin-left: auto;
+    gap: var(--space-3);
+  }
+
+  .username {
+    display: none;
   }
 }

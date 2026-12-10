@@ -1,14 +1,16 @@
+import { ChevronLeft } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 
-import { useGetProjectHighlightsQuery } from '@/entities/highlight';
+import { useGetVideoHighlightsQuery } from '@/entities/highlight';
 import {
+  isActiveStatus,
   isFinalStatus,
-  projectApi,
-  useGetProjectQuery,
-  useGetProjectStatusQuery,
-} from '@/entities/project';
-import { DeleteProjectButton } from '@/features/delete-project';
+  useGetVideoQuery,
+  useGetVideoStatusQuery,
+  videoApi,
+} from '@/entities/video';
+import { DeleteVideoButton } from '@/features/delete-video';
 import { getErrorMessage } from '@/shared/api';
 import { routes } from '@/shared/config';
 import { formatBytes, formatTimecode } from '@/shared/lib';
@@ -19,56 +21,56 @@ import { HighlightsWorkspace } from './HighlightsWorkspace';
 import { ProcessingStatus } from './ProcessingStatus';
 import { StartProcessing } from './StartProcessing';
 
-import styles from './ProjectPage.module.css';
+import styles from './VideoPage.module.css';
 
 const POLL_MS = 1500;
 
-export function ProjectPage() {
-  const { projectId = '' } = useParams();
+export function VideoPage() {
+  const { videoId = '' } = useParams();
 
-  // Статус читаем из кеша до подписки: опрашиваем, только пока идёт обработка
-  const cachedStatus = projectApi.endpoints.getProjectStatus.useQueryState(projectId).data;
-  const stopPolling = cachedStatus ? cachedStatus.status !== 'processing' : false;
-  const { data: status, error: statusError } = useGetProjectStatusQuery(projectId, {
+  // Статус читаем из кеша до подписки: опрашиваем, только пока сервер работает над видео
+  const cachedStatus = videoApi.endpoints.getVideoStatus.useQueryState(videoId).data;
+  const stopPolling = cachedStatus ? !isActiveStatus(cachedStatus.status) : false;
+  const { data: status, error: statusError } = useGetVideoStatusQuery(videoId, {
     pollingInterval: stopPolling ? 0 : POLL_MS,
     skipPollingIfUnfocused: true,
-    // Проект могли удалить, пока он лежал в кеше
+    // Видео могли удалить, пока оно лежало в кеше
     refetchOnMountOrArgChange: true,
   });
   const final = status ? isFinalStatus(status.status) : false;
 
   const {
-    data: project,
-    error: projectError,
+    data: video,
+    error: videoError,
     isLoading,
-    refetch: refetchProject,
-  } = useGetProjectQuery(projectId, { refetchOnMountOrArgChange: true });
+    refetch: refetchVideo,
+  } = useGetVideoQuery(videoId, { refetchOnMountOrArgChange: true });
 
-  // Когда обработка закончилась, у проекта обновляются статус и метаданные
+  // Когда работа закончилась, у видео обновляются статус и метаданные (длительность, размер)
   useEffect(() => {
-    if (final) void refetchProject();
-  }, [final, refetchProject]);
+    if (final) void refetchVideo();
+  }, [final, refetchVideo]);
   const completed = status?.status === 'completed';
   const {
     data: highlights,
     error: highlightsError,
     isLoading: highlightsLoading,
-  } = useGetProjectHighlightsQuery(projectId, { skip: !completed });
+  } = useGetVideoHighlightsQuery(videoId, { skip: !completed });
 
-  const error = projectError ?? statusError;
+  const error = videoError ?? statusError;
 
-  // Разовый сбой опроса не прячет уже открытый проект, а удалённый проект — прячет
+  // Разовый сбой опроса не прячет уже открытое видео, а удалённое — прячет
   const gone = error && 'status' in error && error.status === 404;
 
-  if (error && (gone || !project || !status)) {
+  if (error && (gone || !video || !status)) {
     return (
       <Shell>
         <Notice
           tone="error"
-          title="Не удалось открыть проект"
+          title="Не удалось открыть видео"
           action={
-            <ButtonLink to={routes.upload} variant="secondary" size="sm">
-              Загрузить видео
+            <ButtonLink to={routes.projects} variant="secondary" size="sm">
+              К проектам
             </ButtonLink>
           }
         >
@@ -78,33 +80,50 @@ export function ProjectPage() {
     );
   }
 
-  if (isLoading || !project || !status) {
+  if (isLoading || !video || !status) {
     return (
       <Shell>
         <p className={styles.loading} role="status">
-          Открываем проект…
+          Открываем видео…
         </p>
       </Shell>
     );
   }
 
+  const projectLink = routes.project(video.project_id);
+
   return (
     <Shell>
       <div className={styles.head}>
+        <ButtonLink
+          to={projectLink}
+          variant="text"
+          size="sm"
+          icon={<ChevronLeft />}
+          className={styles.back}
+        >
+          Назад к проекту
+        </ButtonLink>
         <PixelHeading as="h1" size="md" className={styles.title}>
-          {project.title}
+          {video.title}
         </PixelHeading>
         <p className={styles.meta}>
           {[
-            project.original_filename,
-            project.file_size !== null && formatBytes(project.file_size),
-            project.duration !== null && formatTimecode(project.duration),
+            video.source_url,
+            video.original_filename,
+            video.file_size !== null && formatBytes(video.file_size),
+            video.duration !== null && formatTimecode(video.duration),
           ]
             .filter(Boolean)
             .join(', ')}
         </p>
         <div className={styles.actions}>
-          <DeleteProjectButton key={project.id} projectId={project.id} />
+          <DeleteVideoButton
+            key={video.id}
+            videoId={video.id}
+            projectId={video.project_id}
+            redirectTo={projectLink}
+          />
         </div>
       </div>
 
@@ -118,18 +137,37 @@ export function ProjectPage() {
 
       {status.status === 'created' && (
         <Notice
-          title="В проект ещё не загружено видео"
+          title="В это видео ещё не загружен файл"
           action={
-            <ButtonLink to={routes.upload} variant="secondary" size="sm">
-              Загрузить видео
+            <ButtonLink to={projectLink} variant="secondary" size="sm">
+              К проекту
             </ButtonLink>
           }
         >
-          Удалите этот проект и загрузите запись заново
+          Удалите видео и добавьте запись заново: ссылкой или файлом
         </Notice>
       )}
 
-      {status.status === 'uploaded' && <StartProcessing projectId={project.id} />}
+      {status.status === 'importing' && (
+        <ProcessingStatus status={status.status} stage={status.stage} />
+      )}
+
+      {status.status === 'import_failed' && (
+        <Notice
+          tone="error"
+          title="Не удалось скачать видео"
+          action={
+            <ButtonLink to={projectLink} variant="secondary" size="sm">
+              Добавить другую ссылку
+            </ButtonLink>
+          }
+        >
+          {status.error ??
+            'Сервер не смог скачать запись. Проверьте, что ролик открыт для всех, и добавьте ссылку снова'}
+        </Notice>
+      )}
+
+      {status.status === 'uploaded' && <StartProcessing videoId={video.id} />}
 
       {status.status === 'processing' && (
         <ProcessingStatus status={status.status} stage={status.stage} />
@@ -137,12 +175,12 @@ export function ProjectPage() {
 
       {status.status === 'failed' && (
         <StartProcessing
-          projectId={project.id}
+          videoId={video.id}
           failure={status.error ?? 'Сервер не смог обработать запись'}
         />
       )}
 
-      {status.status === 'no_highlights' && <EmptyResult />}
+      {status.status === 'no_highlights' && <EmptyResult projectLink={projectLink} />}
 
       {completed && highlightsLoading && (
         <p className={styles.loading} role="status">
@@ -160,12 +198,12 @@ export function ProjectPage() {
         highlights &&
         (highlights.items.length > 0 ? (
           <HighlightsWorkspace
-            project={project}
+            video={video}
             highlights={highlights.items}
             minScore={highlights.min_score}
           />
         ) : (
-          <EmptyResult />
+          <EmptyResult projectLink={projectLink} />
         ))}
     </Shell>
   );
@@ -180,7 +218,7 @@ function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function EmptyResult() {
+function EmptyResult({ projectLink }: { projectLink: string }) {
   return (
     <section className={styles.empty} aria-labelledby="empty-title">
       <PixelHeading id="empty-title" size="lg">
@@ -190,7 +228,7 @@ function EmptyResult() {
         В этой записи не нашлось моментов выше порога интересности. Мы не придумываем хайлайты ради
         списка. Моменты ищутся по речи, поэтому попробуйте запись подлиннее и с живыми репликами.
       </p>
-      <ButtonLink to={routes.upload}>Загрузить другую запись</ButtonLink>
+      <ButtonLink to={projectLink}>Добавить другую запись</ButtonLink>
     </section>
   );
 }

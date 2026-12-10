@@ -1,46 +1,48 @@
 import { createSlice, isAnyOf, type PayloadAction } from '@reduxjs/toolkit';
 
-import { projectApi } from '@/entities/project';
+import { videoApi } from '@/entities/video';
 
-/** Какие моменты пользователь отметил для нарезки, по проектам. */
+/** Какие моменты пользователь отметил для нарезки, по видео. */
 export interface HighlightSelectionState {
-  byProject: Record<string, string[]>;
+  byVideo: Record<string, string[]>;
 }
 
-const initialState: HighlightSelectionState = { byProject: {} };
+const initialState: HighlightSelectionState = { byVideo: {} };
 const EMPTY: readonly string[] = [];
 
 export const highlightSelectionSlice = createSlice({
   name: 'highlightSelection',
   initialState,
   reducers: {
-    highlightToggled(state, action: PayloadAction<{ projectId: string; highlightId: string }>) {
-      const { projectId, highlightId } = action.payload;
-      const current = state.byProject[projectId] ?? [];
-      state.byProject[projectId] = current.includes(highlightId)
+    highlightToggled(state, action: PayloadAction<{ videoId: string; highlightId: string }>) {
+      const { videoId, highlightId } = action.payload;
+      const current = state.byVideo[videoId] ?? [];
+      state.byVideo[videoId] = current.includes(highlightId)
         ? current.filter((id) => id !== highlightId)
         : [...current, highlightId];
     },
     selectionCleared(state, action: PayloadAction<string>) {
-      state.byProject[action.payload] = [];
+      state.byVideo[action.payload] = [];
     },
   },
   extraReducers: (builder) => {
     // После повторной обработки или удаления прежних хайлайтов не существует
     builder.addMatcher(
       isAnyOf(
-        projectApi.endpoints.startProcessing.matchFulfilled,
-        projectApi.endpoints.deleteProject.matchFulfilled,
+        videoApi.endpoints.startProcessing.matchFulfilled,
+        videoApi.endpoints.deleteVideo.matchFulfilled,
       ),
       (state, action) => {
-        const { [action.meta.arg.originalArgs]: _removed, ...rest } = state.byProject;
-        state.byProject = rest;
+        const arg = action.meta.arg.originalArgs;
+        const videoId = typeof arg === 'string' ? arg : arg.videoId;
+        const { [videoId]: _removed, ...rest } = state.byVideo;
+        state.byVideo = rest;
       },
     );
   },
   selectors: {
-    selectSelectedHighlightIds: (state, projectId: string): readonly string[] =>
-      state.byProject[projectId] ?? EMPTY,
+    selectSelectedHighlightIds: (state, videoId: string): readonly string[] =>
+      state.byVideo[videoId] ?? EMPTY,
   },
 });
 

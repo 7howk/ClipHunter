@@ -1,5 +1,7 @@
 import { Link } from 'react-router';
 
+import { useGetMeQuery } from '@/entities/user';
+import { LogoutButton } from '@/features/auth';
 import { landingAnchors, routes } from '@/shared/config';
 import { ButtonLink, Logo } from '@/shared/ui';
 
@@ -14,11 +16,11 @@ const NAV = [
 interface SiteHeaderProps {
   /** inset — внутри hero-карточки лендинга, page — сверху обычной страницы. */
   variant?: 'inset' | 'page';
-  /** На странице загрузки кнопка «Загрузить видео» не нужна. */
-  showUpload?: boolean;
 }
 
-export function SiteHeader({ variant = 'page', showUpload = true }: SiteHeaderProps) {
+export function SiteHeader({ variant = 'page' }: SiteHeaderProps) {
+  const { data: user, isLoading } = useGetMeQuery();
+
   return (
     <header className={styles.header} data-variant={variant}>
       <Link to={routes.home} className={styles.home} aria-label="ClipHunter, на главную">
@@ -35,11 +37,24 @@ export function SiteHeader({ variant = 'page', showUpload = true }: SiteHeaderPr
           </Link>
         ))}
       </nav>
-      {showUpload && (
-        <ButtonLink to={routes.upload} size="sm" className={styles.cta}>
-          Загрузить видео
-        </ButtonLink>
-      )}
+      <div className={styles.account}>
+        {user && (
+          <>
+            <span className={styles.username} title="Вы вошли как">
+              {user.username}
+            </span>
+            <Link to={routes.projects} className={styles.link}>
+              Мои проекты
+            </Link>
+            <LogoutButton />
+          </>
+        )}
+        {!user && !isLoading && (
+          <ButtonLink to={routes.login} size="sm">
+            Войти
+          </ButtonLink>
+        )}
+      </div>
     </header>
   );
 }

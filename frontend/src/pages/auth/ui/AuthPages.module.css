@@ -1,0 +1,18 @@
+.page {
+  display: grid;
+  gap: var(--space-6);
+  width: min(100% - var(--gutter) * 2, var(--max));
+  margin: 0 auto;
+  padding: var(--space-16) 0 0;
+}
+
+.lead {
+  max-width: 56ch;
+  color: var(--ink-2);
+}
+
+@media (max-width: 900px) {
+  .page {
+    padding-top: var(--space-10);
+  }
+}

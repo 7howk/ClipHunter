@@ -3,24 +3,24 @@ import { useDispatch } from 'react-redux';
 
 import {
   previewAttached,
-  useCreateProjectMutation,
-  useDeleteProjectMutation,
+  useCreateVideoMutation,
+  useDeleteVideoMutation,
   useStartProcessingMutation,
   useUploadVideoMutation,
-} from '@/entities/project';
+} from '@/entities/video';
 import { getErrorMessage } from '@/shared/api';
 
 export type UploadStage = 'idle' | 'creating' | 'uploading' | 'starting' | 'error';
 
 export const UPLOAD_STAGE_LABELS: Record<Exclude<UploadStage, 'idle' | 'error'>, string> = {
-  creating: 'Создаём проект',
+  creating: 'Создаём видео',
   uploading: 'Загружаем файл',
   starting: 'Запускаем обработку',
 };
 
 /**
  * Backend точно не принял файл. При обрыве связи, 5xx и конфликте видео могло
- * сохраниться, поэтому такой проект не трогаем.
+ * сохраниться, поэтому такую запись не трогаем.
  */
 function isRejected(error: unknown): boolean {
   const { status, originalStatus } = error as { status?: unknown; originalStatus?: unknown };
@@ -29,14 +29,14 @@ function isRejected(error: unknown): boolean {
 }
 
 /**
- * Сценарий загрузки: создать проект → загрузить файл → запустить обработку.
- * Возвращает id проекта, чтобы страница могла перейти к его результатам.
+ * Сценарий загрузки файла: создать видео в проекте → загрузить файл → запустить обработку.
+ * Возвращает id видео, чтобы страница могла показать его в списке.
  */
-export function useUploadVideo() {
+export function useUploadVideo(projectId: string) {
   const dispatch = useDispatch();
-  const [createProject] = useCreateProjectMutation();
+  const [createVideo] = useCreateVideoMutation();
   const [uploadVideo] = useUploadVideoMutation();
-  const [deleteProject] = useDeleteProjectMutation();
+  const [deleteVideo] = useDeleteVideoMutation();
   const [startProcessing] = useStartProcessingMutation();
   const [stage, setStage] = useState<UploadStage>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -46,34 +46,34 @@ export function useUploadVideo() {
       setError(null);
       try {
         setStage('creating');
-        const project = await createProject({ title }).unwrap();
+        const video = await createVideo({ projectId, title }).unwrap();
 
         setStage('uploading');
         try {
-          await uploadVideo({ projectId: project.id, file }).unwrap();
+          await uploadVideo({ videoId: video.id, file }).unwrap();
         } catch (caught) {
-          // Отклонённый файл оставил бы в списке пустой проект
-          if (isRejected(caught)) void deleteProject(project.id);
+          // Отклонённый файл оставил бы в проекте пустое видео
+          if (isRejected(caught)) void deleteVideo({ videoId: video.id, projectId });
           throw caught;
         }
-        dispatch(previewAttached({ projectId: project.id, url: URL.createObjectURL(file) }));
+        dispatch(previewAttached({ videoId: video.id, url: URL.createObjectURL(file) }));
 
-        // Видео уже сохранено. Если запуск обработки не удался, страница проекта
-        // покажет это и предложит повторить, поэтому переходим к проекту в любом случае
+        // Видео уже сохранено. Если запуск обработки не удался, страница видео
+        // покажет это и предложит повторить, поэтому считаем загрузку успешной
         setStage('starting');
-        await startProcessing(project.id)
+        await startProcessing(video.id)
           .unwrap()
           .catch(() => undefined);
 
         setStage('idle');
-        return project.id;
+        return video.id;
       } catch (caught) {
         setStage('error');
         setError(getErrorMessage(caught as Parameters<typeof getErrorMessage>[0]));
         return null;
       }
     },
-    [createProject, uploadVideo, deleteProject, startProcessing, dispatch],
+    [createVideo, uploadVideo, deleteVideo, startProcessing, dispatch, projectId],
   );
 
   return { run, stage, error, busy: stage !== 'idle' && stage !== 'error' };

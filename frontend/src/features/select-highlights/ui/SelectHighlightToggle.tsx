@@ -10,14 +10,14 @@ import {
 import styles from './SelectHighlightToggle.module.css';
 
 interface SelectHighlightToggleProps {
-  projectId: string;
+  videoId: string;
   highlightId: string;
 }
 
-export function SelectHighlightToggle({ projectId, highlightId }: SelectHighlightToggleProps) {
+export function SelectHighlightToggle({ videoId, highlightId }: SelectHighlightToggleProps) {
   const dispatch = useDispatch();
   const selected = useSelector((state: HighlightSelectionRootState) =>
-    selectSelectedHighlightIds(state, projectId).includes(highlightId),
+    selectSelectedHighlightIds(state, videoId).includes(highlightId),
   );
 
   return (
@@ -25,7 +25,7 @@ export function SelectHighlightToggle({ projectId, highlightId }: SelectHighligh
       type="button"
       className={styles.toggle}
       aria-pressed={selected}
-      onClick={() => dispatch(highlightToggled({ projectId, highlightId }))}
+      onClick={() => dispatch(highlightToggled({ videoId, highlightId }))}
     >
       <span className={styles.box} aria-hidden="true">
         {selected && <Check />}

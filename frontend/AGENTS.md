@@ -18,12 +18,16 @@
 оценивает фрагменты (LLM), а клиент показывает найденные моменты с
 таймкодами и позволяет нарезать выбранные в клипы для Shorts, TikTok и т. п.
 
-Клиент решает три задачи:
+Клиент решает пять задач:
 
-1. **Лендинг (`/`)** объясняет, что делает продукт, и ведёт к загрузке.
-2. **Загрузка (`/upload`)** принимает файл, проверяет его до отправки и
-   запускает обработку.
-3. **Проект (`/projects/:projectId`)** показывает прогресс, найденные моменты,
+1. **Лендинг (`/`)** объясняет, что делает продукт, и ведёт в кабинет.
+2. **Аккаунт (`/login`, `/register`)**: у каждого пользователя свои данные,
+   сессия — HttpOnly cookie, клиент узнаёт пользователя через `GET /auth/me`.
+3. **Кабинет (`/projects`)**: проект — папка, в которой много видео.
+4. **Проект (`/projects/:projectId`)** добавляет видео ссылкой (YouTube,
+   Twitch и всё, что умеет yt-dlp) или файлом и показывает список видео со
+   статусами.
+5. **Видео (`/videos/:videoId`)** показывает прогресс, найденные моменты,
    плеер с таймлайном, выбор и нарезку клипов.
 
 Главный продуктовый принцип, который клиент обязан соблюдать: **не выдумывать
@@ -66,8 +70,8 @@ src/
 ├── app/        инициализация: store (model/), роутер, layout, глобальные стили, токены
 ├── pages/      страницы; блоки, нужные только одной странице, живут в её ui/
 ├── widgets/    крупные блоки, общие для нескольких страниц (шапка, футер)
-├── features/   действия пользователя: upload-video, select-highlights, generate-clips
-├── entities/   доменные сущности API: project, highlight, clip, system
+├── features/   действия пользователя: auth, add-video, select-highlights, generate-clips
+├── entities/   доменные сущности API: user, project, video, highlight, clip, system
 └── shared/     api (baseApi, контракты, имитация), config, lib, ui-kit
 ```
 
@@ -101,11 +105,11 @@ ESLint (`no-restricted-imports`) и Steiger (`npm run lint:fsd`).
 
 - **Данные с сервера — только RTK Query.** Сущность регистрирует endpoints
   через `baseApi.injectEndpoints`. Ответы API не копируются в слайсы.
-- **Теги кеша:** `Project`, `Highlight`, `Clip`. Мутация инвалидирует то, что
+- **Теги кеша:** `User`, `Project`, `Video`, `Highlight`, `Clip`. Мутация инвалидирует то, что
   меняет; списки используют тег `{ type, id: 'LIST' }`.
 - **Polling** включается только пока данные реально меняются (статус
-  `processing`, клип не готов). Чтобы выключить опрос без эффекта, состояние
-  читают из кеша до подписки (`endpoint.useQueryState`), как в `ProjectPage`.
+  `importing` или `processing`, клип не готов). Чтобы выключить опрос без эффекта, состояние
+  читают из кеша до подписки (`endpoint.useQueryState`), как в `VideoPage`.
 - **Клиентское состояние** (выбор моментов, blob-URL превью, запрошенные
   клипы) — слайсы рядом с владельцем. Селекторы описаны в `selectors`
   слайса и принимают `<Slice>RootState`, поэтому нижние слои ничего не знают
@@ -127,15 +131,34 @@ ESLint (`no-restricted-imports`) и Steiger (`npm run lint:fsd`).
 
 ### Что реализует backend
 
-`GET /health`; `POST` и `GET /projects`; `GET` и `DELETE /projects/{id}`;
-`GET /projects/{id}/status`; `POST /projects/{id}/upload`;
-`POST /projects/{id}/process`; `GET /projects/{id}/highlights`;
-`GET /highlights/{id}`; `POST /highlights/{id}/generate`;
-`GET /clips/{id}`; `GET /clips/{id}/download`.
+Все маршруты, кроме `GET /health` и `POST /auth/register|login`, требуют
+сессию: без неё 401, чужие данные отдаются как 404. Клиент шлёт запросы с
+`credentials: 'same-origin'`.
 
-Загрузка — **поток в теле запроса, не multipart**: имя файла в query
-`filename`, `Content-Type` соответствует расширению (`getVideoContentType`).
-Лимиты: 500 МБ и 30 минут, валидируются и на клиенте, и на сервере.
+- **Аккаунт:** `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`,
+  `GET /auth/me`. Любой 401 вне `/auth` инвалидирует тег `User` (см.
+  `shared/api/baseApi.ts`), и `RequireAuth` отправляет на `/login?next=`.
+  Выход сбрасывает кеш через `baseApi.util.resetApiState()`.
+- **Проекты (папки):** `GET` и `POST /projects`; `GET`, `PATCH` и `DELETE /projects/{id}`.
+- **Видео проекта:** `GET` и `POST /projects/{id}/videos`;
+  `POST /projects/{id}/videos/import` (по ссылке: worker сам скачивает и сам
+  запускает анализ).
+- **Видео:** `GET` и `DELETE /videos/{id}`; `GET /videos/{id}/status` (этап
+  `downloading` при импорте, `error` при `import_failed` и `failed`);
+  `POST /videos/{id}/upload`; `POST /videos/{id}/process`;
+  `GET /videos/{id}/highlights`.
+- **Хайлайты и клипы:** `GET /highlights/{id}`, `POST /highlights/{id}/generate`,
+  `GET /clips/{id}`, `GET /clips/{id}/download`; в DTO поле `video_id`.
+- `GET /health`.
+
+Загрузка файла — **поток в теле запроса, не multipart**: сначала
+`POST /projects/{id}/videos`, затем `POST /videos/{id}/upload` (имя файла в
+query `filename`, `Content-Type` соответствует расширению,
+`getVideoContentType`), затем `POST /videos/{id}/process`.
+Лимиты по умолчанию: 20 ГБ и 12 часов, валидируются и на клиенте, и на
+сервере; в интерфейсе показываются как «20 ГБ» и «12 часов»
+(`formatSizeLimitMb`, `formatDurationLimit`). Загрузка и ответ прокси могут
+занимать часы: nginx ждёт до 14400 с.
 
 ### Рецепт: в API появился новый endpoint
 

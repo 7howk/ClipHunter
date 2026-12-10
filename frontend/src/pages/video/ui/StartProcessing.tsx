@@ -1,19 +1,19 @@
 import { Play, RotateCcw } from 'lucide-react';
 
-import { useStartProcessingMutation } from '@/entities/project';
+import { useStartProcessingMutation } from '@/entities/video';
 import { getErrorMessage } from '@/shared/api';
 import { Button, Notice } from '@/shared/ui';
 
 import styles from './StartProcessing.module.css';
 
 interface StartProcessingProps {
-  projectId: string;
+  videoId: string;
   /** Прошлая попытка упала: backend разрешает запустить обработку заново. */
   failure?: string;
 }
 
 /** Запуск обработки: после загрузки (если он не прошёл сразу) или после ошибки. */
-export function StartProcessing({ projectId, failure }: StartProcessingProps) {
+export function StartProcessing({ videoId, failure }: StartProcessingProps) {
   const [startProcessing, { isLoading, error }] = useStartProcessingMutation();
   const failed = failure !== undefined;
 
@@ -29,7 +29,7 @@ export function StartProcessing({ projectId, failure }: StartProcessingProps) {
       </div>
       <Button
         icon={failed ? <RotateCcw /> : <Play />}
-        onClick={() => void startProcessing(projectId)}
+        onClick={() => void startProcessing(videoId)}
         loading={isLoading}
       >
         {failed ? 'Запустить снова' : 'Запустить обработку'}

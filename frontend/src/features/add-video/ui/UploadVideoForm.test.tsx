@@ -5,7 +5,7 @@ import { Provider } from 'react-redux';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { localPreviewSlice } from '@/entities/project';
+import { localPreviewSlice } from '@/entities/video';
 import { baseApi } from '@/shared/api';
 
 import { UploadVideoForm } from './UploadVideoForm';
@@ -17,7 +17,7 @@ const makeStore = () =>
   });
 
 function renderForm() {
-  const router = createMemoryRouter([{ path: '/', element: <UploadVideoForm /> }]);
+  const router = createMemoryRouter([{ path: '/', element: <UploadVideoForm projectId="p1" /> }]);
   return render(
     <Provider store={makeStore()}>
       <RouterProvider router={router} />
@@ -28,14 +28,17 @@ function renderForm() {
 describe('UploadVideoForm', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('убирает пустой проект, если backend отклонил файл', async () => {
+  it('убирает пустое видео, если backend отклонил файл', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', async (request: Request) => {
       const path = new URL(request.url).pathname.replace('/api/v1', '');
       calls.push(`${request.method} ${path}`);
       const headers = { 'Content-Type': 'application/json' };
-      if (path === '/projects') {
-        return new Response(JSON.stringify({ id: 'p1' }), { status: 201, headers });
+      if (path === '/projects/p1/videos') {
+        return new Response(JSON.stringify({ id: 'v1', project_id: 'p1' }), {
+          status: 201,
+          headers,
+        });
       }
       if (request.method === 'DELETE') return new Response(null, { status: 204 });
       const error = { code: 'unsupported_media', message: 'Это не видео' };
@@ -53,7 +56,7 @@ describe('UploadVideoForm', () => {
     await user.click(screen.getByRole('button', { name: 'Найти лучшие моменты' }));
 
     expect(await screen.findByText('Это не видео')).toBeInTheDocument();
-    expect(calls).toContain('DELETE /projects/p1');
+    expect(calls).toContain('DELETE /videos/v1');
   });
 
   it('не даёт отправить форму без файла', () => {

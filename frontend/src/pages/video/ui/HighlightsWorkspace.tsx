@@ -3,14 +3,14 @@ import { useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 
 import { HighlightCard, HighlightTimeline } from '@/entities/highlight';
-import { selectPreviewUrl, type LocalPreviewRootState } from '@/entities/project';
+import { selectPreviewUrl, type LocalPreviewRootState } from '@/entities/video';
 import { GenerateClipsBar, RequestedClipsList } from '@/features/generate-clips';
 import {
   SelectHighlightToggle,
   selectSelectedHighlightIds,
   type HighlightSelectionRootState,
 } from '@/features/select-highlights';
-import type { HighlightDto, VideoProjectDto } from '@/shared/api';
+import type { HighlightDto, VideoDto } from '@/shared/api';
 import { plural } from '@/shared/lib';
 import { Button } from '@/shared/ui';
 
@@ -19,20 +19,20 @@ import styles from './HighlightsWorkspace.module.css';
 type State = LocalPreviewRootState & HighlightSelectionRootState;
 
 interface HighlightsWorkspaceProps {
-  project: VideoProjectDto;
+  video: VideoDto;
   highlights: readonly HighlightDto[];
   minScore: number;
 }
 
-export function HighlightsWorkspace({ project, highlights, minScore }: HighlightsWorkspaceProps) {
+export function HighlightsWorkspace({ video, highlights, minScore }: HighlightsWorkspaceProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const segmentEnd = useRef<number | null>(null);
   const [activeId, setActiveId] = useState<string | null>(highlights[0]?.id ?? null);
   const [currentTime, setCurrentTime] = useState(0);
 
-  const previewUrl = useSelector((state: State) => selectPreviewUrl(state, project.id));
-  const selectedIds = useSelector((state: State) => selectSelectedHighlightIds(state, project.id));
-  const duration = project.duration ?? Math.max(...highlights.map((item) => item.end_time), 1);
+  const previewUrl = useSelector((state: State) => selectPreviewUrl(state, video.id));
+  const selectedIds = useSelector((state: State) => selectSelectedHighlightIds(state, video.id));
+  const duration = video.duration ?? Math.max(...highlights.map((item) => item.end_time), 1);
 
   const playSegment = (highlight: HighlightDto) => {
     setActiveId(highlight.id);
@@ -108,7 +108,7 @@ export function HighlightsWorkspace({ project, highlights, minScore }: Highlight
                     >
                       Смотреть
                     </Button>
-                    <SelectHighlightToggle projectId={project.id} highlightId={highlight.id} />
+                    <SelectHighlightToggle videoId={video.id} highlightId={highlight.id} />
                   </>
                 }
               />
@@ -118,13 +118,13 @@ export function HighlightsWorkspace({ project, highlights, minScore }: Highlight
 
         <div className={styles.bar}>
           <GenerateClipsBar
-            projectId={project.id}
+            videoId={video.id}
             selectedIds={selectedIds}
             total={highlights.length}
           />
         </div>
 
-        <RequestedClipsList projectId={project.id} highlights={highlights} />
+        <RequestedClipsList videoId={video.id} highlights={highlights} />
       </div>
     </div>
   );

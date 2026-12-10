@@ -1,6 +1,6 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
-import { projectApi } from '../api/projectApi';
+import { videoApi } from '../api/videoApi';
 
 /**
  * Локальное превью: blob-URL исходного файла, чтобы смотреть найденные моменты
@@ -16,8 +16,8 @@ export const localPreviewSlice = createSlice({
   name: 'localPreview',
   initialState,
   reducers: {
-    previewAttached(state, action: PayloadAction<{ projectId: string; url: string }>) {
-      state.urls[action.payload.projectId] = action.payload.url;
+    previewAttached(state, action: PayloadAction<{ videoId: string; url: string }>) {
+      state.urls[action.payload.videoId] = action.payload.url;
     },
     previewReleased(state, action: PayloadAction<string>) {
       const { [action.payload]: _released, ...rest } = state.urls;
@@ -25,17 +25,17 @@ export const localPreviewSlice = createSlice({
     },
   },
   extraReducers: (builder) => {
-    builder.addMatcher(projectApi.endpoints.deleteProject.matchFulfilled, (state, action) => {
-      const projectId = action.meta.arg.originalArgs;
-      const url = state.urls[projectId];
+    builder.addMatcher(videoApi.endpoints.deleteVideo.matchFulfilled, (state, action) => {
+      const { videoId } = action.meta.arg.originalArgs;
+      const url = state.urls[videoId];
       if (!url) return;
       URL.revokeObjectURL(url);
-      const { [projectId]: _removed, ...rest } = state.urls;
+      const { [videoId]: _removed, ...rest } = state.urls;
       state.urls = rest;
     });
   },
   selectors: {
-    selectPreviewUrl: (state, projectId: string): string | undefined => state.urls[projectId],
+    selectPreviewUrl: (state, videoId: string): string | undefined => state.urls[videoId],
   },
 });
 

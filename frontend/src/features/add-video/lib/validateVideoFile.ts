@@ -5,7 +5,7 @@ import {
   MAX_VIDEO_DURATION_SECONDS,
   getVideoExtension,
 } from '@/shared/config';
-import { formatBytes, formatTimecode } from '@/shared/lib';
+import { formatBytes, formatDurationLimit, formatSizeLimitMb, formatTimecode } from '@/shared/lib';
 
 export interface ValidationLimits {
   maxSizeMb: number;
@@ -30,7 +30,7 @@ export function validateVideoFile(
     return 'Файл пустой. Выберите другую запись';
   }
   if (file.size > maxSizeMb * 1024 * 1024) {
-    return `Файл весит ${formatBytes(file.size)}, а лимит — ${maxSizeMb} МБ. Обрежьте запись или сожмите её`;
+    return `Файл весит ${formatBytes(file.size)}, а лимит — ${formatSizeLimitMb(maxSizeMb)}. Обрежьте запись или сожмите её`;
   }
   return null;
 }
@@ -42,12 +42,12 @@ export function validateVideoDuration(
 ): string | null {
   if (!Number.isFinite(seconds) || seconds <= 0) return null;
   if (seconds > maxSeconds) {
-    return `Запись длится ${formatTimecode(seconds)}, а лимит — ${formatTimecode(maxSeconds)}. Обрежьте её и загрузите снова`;
+    return `Запись длится ${formatTimecode(seconds)}, а лимит — ${formatDurationLimit(maxSeconds)}. Обрежьте её и загрузите снова`;
   }
   return null;
 }
 
-/** Название проекта по умолчанию — имя файла без расширения. */
+/** Название видео по умолчанию — имя файла без расширения. */
 export function titleFromFileName(name: string): string {
   return name
     .replace(/\.[^.]+$/, '')

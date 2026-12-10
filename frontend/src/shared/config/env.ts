@@ -13,10 +13,10 @@ export type ApiMode = 'real' | 'mock';
 export const API_MODE: ApiMode = env.VITE_API_MODE === 'mock' ? 'mock' : 'real';
 
 /** Совпадает с MAX_UPLOAD_SIZE_MB backend (.env.example в корне репозитория). */
-export const MAX_UPLOAD_SIZE_MB = Number(env.VITE_MAX_UPLOAD_SIZE_MB ?? 500);
+export const MAX_UPLOAD_SIZE_MB = Number(env.VITE_MAX_UPLOAD_SIZE_MB ?? 20480);
 
 /** Совпадает с MAX_VIDEO_DURATION_SECONDS backend. */
-export const MAX_VIDEO_DURATION_SECONDS = Number(env.VITE_MAX_VIDEO_DURATION_SECONDS ?? 1800);
+export const MAX_VIDEO_DURATION_SECONDS = Number(env.VITE_MAX_VIDEO_DURATION_SECONDS ?? 43200);
 
 /** Расширения и MIME-типы — как VIDEO_TYPES в backend/src/cliphunter/application/upload.py. */
 export const VIDEO_CONTENT_TYPES = {

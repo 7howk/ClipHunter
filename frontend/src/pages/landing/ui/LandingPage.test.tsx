@@ -30,7 +30,7 @@ describe('LandingPage', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Привет,\s*я Бобби/i);
     const uploadLinks = screen.getAllByRole('link', { name: /Загрузить видео/ });
     expect(uploadLinks.length).toBeGreaterThan(0);
-    for (const link of uploadLinks) expect(link).toHaveAttribute('href', '/upload');
+    for (const link of uploadLinks) expect(link).toHaveAttribute('href', '/projects');
   });
 
   it('показывает все секции лендинга', () => {

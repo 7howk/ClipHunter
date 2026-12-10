@@ -1,14 +1,14 @@
 import { Check } from 'lucide-react';
 
-import { PIPELINE_STEPS, getPipelineStepIndex } from '@/entities/project';
-import type { ProcessingStage, ProjectStatus } from '@/shared/api';
+import { DOWNLOAD_STEP, PIPELINE_STEPS, getPipelineStepIndex } from '@/entities/video';
+import type { VideoStage, VideoStatus } from '@/shared/api';
 import { Mascot } from '@/shared/ui';
 
 import styles from './ProcessingStatus.module.css';
 
 interface ProcessingStatusProps {
-  status: ProjectStatus;
-  stage?: ProcessingStage;
+  status: VideoStatus;
+  stage?: VideoStage;
 }
 
 /** Пока идёт обработка: Бобби «работает», а рядом — этапы pipeline. */
@@ -16,6 +16,10 @@ export function ProcessingStatus({ status, stage }: ProcessingStatusProps) {
   const current = getPipelineStepIndex(status, stage);
   // Пока worker не взял задачу, backend не присылает этап
   const queued = !stage;
+  const importing = status === 'importing';
+  const steps = importing
+    ? [DOWNLOAD_STEP, ...PIPELINE_STEPS.slice(1, -1)]
+    : PIPELINE_STEPS.slice(0, -1);
 
   return (
     <section className={styles.panel} aria-labelledby="processing-title">
@@ -24,14 +28,18 @@ export function ProcessingStatus({ status, stage }: ProcessingStatusProps) {
       </div>
       <div className={styles.body}>
         <h2 id="processing-title" className={styles.title}>
-          {queued ? 'Запись в очереди' : 'Бобби смотрит запись'}
+          {importing
+            ? 'Бобби скачивает видео'
+            : queued
+              ? 'Запись в очереди'
+              : 'Бобби смотрит запись'}
         </h2>
         <p className={styles.hint}>
-          Страницу можно не обновлять: статус проверяется сам, а длинный стрим обрабатывается
-          несколько минут.
+          Страницу можно не обновлять: статус проверяется сам. Длинный стрим скачивается и
+          обрабатывается долго, поэтому можно закрыть вкладку и вернуться позже.
         </p>
         <ol className={styles.steps} aria-live="polite">
-          {PIPELINE_STEPS.slice(0, -1).map((step, index) => {
+          {steps.map((step, index) => {
             const state =
               index < current ? 'done' : index === current && !queued ? 'current' : 'next';
             return (

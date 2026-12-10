@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { loadGeneratedClips, saveGeneratedClips } from './clipStorage';
 
-const state = { byProject: { p1: [{ clipId: 'c1', highlightId: 'h1' }] } };
+const state = { byVideo: { v1: [{ clipId: 'c1', highlightId: 'h1' }] } };
 
 describe('clipStorage', () => {
   beforeEach(() => localStorage.clear());
@@ -14,9 +14,9 @@ describe('clipStorage', () => {
 
   it('переживает испорченные данные', () => {
     localStorage.setItem('cliphunter.generatedClips', '{не json');
-    expect(loadGeneratedClips()).toEqual({ byProject: {} });
+    expect(loadGeneratedClips()).toEqual({ byVideo: {} });
 
-    localStorage.setItem('cliphunter.generatedClips', '{"p1":[{"clipId":1}],"p2":"x"}');
-    expect(loadGeneratedClips()).toEqual({ byProject: { p1: [] } });
+    localStorage.setItem('cliphunter.generatedClips', '{"v1":[{"clipId":1}],"p2":"x"}');
+    expect(loadGeneratedClips()).toEqual({ byVideo: { v1: [] } });
   });
 });

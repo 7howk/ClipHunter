@@ -1,1 +1,1 @@
-export { ProjectPage } from './ui/ProjectPage';
+export { VideoPage } from './ui/VideoPage';

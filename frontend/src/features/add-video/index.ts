@@ -3,4 +3,5 @@ export {
   validateVideoDuration,
   validateVideoFile,
 } from './lib/validateVideoFile';
-export { UploadVideoForm } from './ui/UploadVideoForm';
+export { validateVideoUrl } from './lib/validateVideoUrl';
+export { AddVideoForm } from './ui/AddVideoForm';

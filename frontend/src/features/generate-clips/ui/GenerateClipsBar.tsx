@@ -16,19 +16,19 @@ import {
 import styles from './GenerateClipsBar.module.css';
 
 interface GenerateClipsBarProps {
-  projectId: string;
+  videoId: string;
   selectedIds: readonly string[];
   total: number;
 }
 
 /** Панель «нарезать выбранное»: создаёт клип для каждого ещё не нарезанного момента. */
-export function GenerateClipsBar({ projectId, selectedIds, total }: GenerateClipsBarProps) {
+export function GenerateClipsBar({ videoId, selectedIds, total }: GenerateClipsBarProps) {
   const dispatch = useDispatch();
   const [generateClip] = useGenerateClipMutation();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requested = useSelector((state: GeneratedClipsRootState) =>
-    selectRequestedClips(state, projectId),
+    selectRequestedClips(state, videoId),
   );
 
   const queue = selectedIds.filter((id) => !requested.some((clip) => clip.highlightId === id));
@@ -39,7 +39,7 @@ export function GenerateClipsBar({ projectId, selectedIds, total }: GenerateClip
     try {
       for (const highlightId of queue) {
         const clip = await generateClip(highlightId).unwrap();
-        dispatch(clipRequested({ projectId, clipId: clip.id, highlightId }));
+        dispatch(clipRequested({ videoId, clipId: clip.id, highlightId }));
       }
     } catch (caught) {
       setError(getErrorMessage(caught as Parameters<typeof getErrorMessage>[0]));
