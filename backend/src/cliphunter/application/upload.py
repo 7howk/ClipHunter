@@ -1,4 +1,4 @@
-"""Stream and validate a project's original video through external-service ports."""
+"""Stream and validate a video's original video through external-service ports."""
 
 import asyncio
 import logging
@@ -8,14 +8,14 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
-from cliphunter.application.dto import ProjectOutput
+from cliphunter.application.dto import VideoOutput
 from cliphunter.application.interfaces import (
     ObjectStorage,
     UnitOfWork,
     UploadBuffer,
     VideoInspector,
 )
-from cliphunter.domain.entities import ProjectStatus
+from cliphunter.domain.entities import VideoStatus
 from cliphunter.domain.errors import (
     Conflict,
     InvalidInput,
@@ -68,37 +68,38 @@ class UploadVideo:
 
     async def execute(
         self,
-        project_id: UUID,
+        owner_id: UUID,
+        video_id: UUID,
         data: UploadInput,
         chunks: AsyncIterator[bytes],
-    ) -> ProjectOutput:
+    ) -> VideoOutput:
         extension = data.validate_format()
-        key = f"projects/{project_id}/original/{uuid4()}{extension}"
+        key = f"videos/{video_id}/original/{uuid4()}{extension}"
         upload_started = False
         commit_started = False
         try:
             async with asyncio.timeout(self.timeout):
                 async with self.uow:
-                    project = await self.uow.projects.get(project_id, for_update=True)
-                    if project is None:
-                        raise NotFound("Проект не найден")
-                    if project.status != ProjectStatus.CREATED:
-                        raise Conflict("В проект уже загружено видео")
+                    video = await self.uow.videos.get(video_id, owner_id=owner_id, for_update=True)
+                    if video is None:
+                        raise NotFound("Видео не найдено")
+                    if video.status != VideoStatus.CREATED:
+                        raise Conflict("Видео уже загружено")
                     async with self.buffer.receive(chunks, data.expected_size) as buffered:
                         duration = await self.inspector.inspect(buffered.path, extension)
                         upload_started = True
                         await self.storage.upload(buffered.path, key, data.content_type)
-                        project.attach_video(
+                        video.attach_video(
                             filename=data.filename,
                             storage_key=key,
                             size=buffered.size,
                             duration=duration,
                         )
-                        await self.uow.projects.save(project)
+                        await self.uow.videos.save(video)
                         commit_started = True
                         await self.uow.commit()
-                logger.info("Video uploaded for project: %s", project_id)
-                return ProjectOutput.model_validate(project)
+                logger.info("Video uploaded for video: %s", video_id)
+                return VideoOutput.model_validate(video)
         except BaseException as exc:
             if upload_started:
                 if not commit_started:
@@ -108,14 +109,14 @@ class UploadVideo:
                     # Verify in a fresh transaction before deleting its object.
                     try:
                         async with self.uow:
-                            stored = await self.uow.projects.get(project_id)
+                            stored = await self.uow.videos.get(video_id)
                         if stored is not None and stored.storage_key == key:
                             if isinstance(exc, Exception):
-                                return ProjectOutput.model_validate(stored)
+                                return VideoOutput.model_validate(stored)
                         else:
                             await self._cleanup(key)
                     except Exception:
-                        logger.error("Upload commit outcome unknown for project: %s", project_id)
+                        logger.error("Upload commit outcome unknown for video: %s", video_id)
             if isinstance(exc, TimeoutError):
                 raise UploadTimedOut("Превышено время загрузки") from None
             raise

@@ -10,25 +10,28 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from cliphunter.application.clip_worker import ClipGenerationWorker
+from cliphunter.application.imports import VideoImportWorker
 from cliphunter.application.pipeline import AnalyzeVideo
 from cliphunter.application.processing import (
     AnalysisFailed,
     ProcessingResult,
-    ProjectProcessingWorker,
     StageReporter,
+    VideoProcessingWorker,
 )
 from cliphunter.application.storage_cleanup import StorageCleanupWorker
-from cliphunter.domain.entities import VideoProject
+from cliphunter.domain.entities import Video
 from cliphunter.infrastructure.config import Settings
 from cliphunter.infrastructure.database.uow import SqlAlchemyUnitOfWork
+from cliphunter.infrastructure.downloader import YtDlpDownloader
 from cliphunter.infrastructure.groq import GroqAnalysis
 from cliphunter.infrastructure.media import FFmpegAudio, FFmpegClipRenderer
 from cliphunter.infrastructure.storage import create_storage
+from cliphunter.infrastructure.uploads import FFprobeVideoInspector
 
 logger = logging.getLogger(__name__)
 
 
-async def unavailable_analysis(_: VideoProject, __: StageReporter) -> ProcessingResult:
+async def unavailable_analysis(_: Video, __: StageReporter) -> ProcessingResult:
     raise AnalysisFailed("Сервис обработки не настроен. Обратитесь к администратору.")
 
 
@@ -61,14 +64,23 @@ async def run(settings: Settings, *, groq_transport: AsyncBaseTransport | None =
             transport=groq_transport,
         ) as client:
             groq = GroqAnalysis(
-                client, stt_model=settings.groq_stt_model, llm_model=settings.groq_llm_model
+                client,
+                stt_model=settings.groq_stt_model,
+                llm_model=settings.groq_llm_model,
+                ranking_concurrency=settings.ranking_concurrency,
             )
             analyze = (
-                AnalyzeVideo(storage, FFmpegAudio(), groq, groq).execute
+                AnalyzeVideo(
+                    storage,
+                    FFmpegAudio(),
+                    groq,
+                    groq,
+                    concurrency=settings.transcription_concurrency,
+                ).execute
                 if key and storage is not None
                 else unavailable_analysis
             )
-            project_worker = ProjectProcessingWorker(
+            video_worker = VideoProcessingWorker(
                 uow_factory,
                 analyze,
                 min_score=settings.highlight_min_score,
@@ -80,9 +92,30 @@ async def run(settings: Settings, *, groq_transport: AsyncBaseTransport | None =
                 FFmpegClipRenderer(timeout=settings.clip_timeout_seconds),
                 timeout=settings.clip_timeout_seconds,
             )
+            import_worker = VideoImportWorker(
+                uow_factory,
+                YtDlpDownloader(
+                    format=settings.ytdlp_format,
+                    max_bytes=settings.max_upload_size_mb * 1024 * 1024,
+                    max_duration=settings.max_video_duration_seconds,
+                    concurrent_fragments=settings.ytdlp_concurrent_fragments,
+                    cookies_file=settings.ytdlp_cookies_file,
+                ),
+                FFprobeVideoInspector(
+                    settings.max_video_duration_seconds,
+                    timeout=settings.ffprobe_timeout_seconds,
+                ),
+                storage,
+                timeout=settings.import_timeout_seconds,
+            )
+            # Each loop claims its own row (SKIP LOCKED), so several videos move at once.
             async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(poll(project_worker.run_once))
-                tasks.create_task(poll(clip_worker.run_once))
+                for _ in range(settings.worker_processing_concurrency):
+                    tasks.create_task(poll(video_worker.run_once))
+                for _ in range(settings.worker_import_concurrency):
+                    tasks.create_task(poll(import_worker.run_once))
+                for _ in range(settings.worker_clip_concurrency):
+                    tasks.create_task(poll(clip_worker.run_once))
                 if storage is not None:
                     cleanup_worker = StorageCleanupWorker(uow_factory, storage)
                     tasks.create_task(poll(cleanup_worker.run_once))

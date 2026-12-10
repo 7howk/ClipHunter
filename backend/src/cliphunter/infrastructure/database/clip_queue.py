@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cliphunter.domain.entities import ClipStatus, GeneratedClip
 from cliphunter.domain.repositories import ClipClaim
 from cliphunter.infrastructure.database.models import GeneratedClipModel
-from cliphunter.infrastructure.database.repositories import lock_clip_project, to_clip
+from cliphunter.infrastructure.database.repositories import lock_clip_video, to_clip
 
 
 def owned_by(claim: ClipClaim) -> ColumnElement[bool]:
@@ -61,8 +61,8 @@ class SqlAlchemyClipQueue:
         return await self.session.scalar(stmt) is not None
 
     async def lock_claimed_clip(self, claim: ClipClaim) -> GeneratedClip | None:
-        # Deleting a project locks the project before cascading to its clips.
-        if not await lock_clip_project(self.session, claim.clip.project_id):
+        # Deleting a video locks the video before cascading to its clips.
+        if not await lock_clip_video(self.session, claim.clip.video_id):
             return None
         stmt = select(GeneratedClipModel).where(owned_by(claim)).with_for_update()
         model = await self.session.scalar(stmt)

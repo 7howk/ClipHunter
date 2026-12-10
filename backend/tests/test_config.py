@@ -27,3 +27,13 @@ def test_dotenv_accepts_other_services_settings(tmp_path: Path) -> None:
     env_file.write_text("POSTGRES_PASSWORD=sample\nS3_BUCKET=cliphunter\n", encoding="utf-8")
     settings = Settings(_env_file=env_file, app_env="test", app_port=8000)
     assert settings.app_env == "test"
+
+
+def test_empty_optional_values_fall_back_to_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YTDLP_FORMAT", "")
+    monkeypatch.setenv("YTDLP_COOKIES_FILE", "")
+    settings = Settings(_env_file=None)
+    assert settings.ytdlp_format.startswith("bv*")
+    assert settings.ytdlp_cookies_file is None
+    assert settings.max_upload_size_mb == 20480
+    assert settings.max_video_duration_seconds == 43200

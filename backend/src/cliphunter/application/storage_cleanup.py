@@ -1,4 +1,4 @@
-"""Keep file deletion durable when a project or clip disappears from the API."""
+"""Keep file deletion durable when a video or clip disappears from the API."""
 
 import logging
 from collections.abc import Callable, Sequence

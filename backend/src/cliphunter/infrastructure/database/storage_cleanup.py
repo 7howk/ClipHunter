@@ -1,4 +1,4 @@
-"""Persist S3 deletes independently of project and clip rows."""
+"""Persist S3 deletes independently of video and clip rows."""
 
 from collections.abc import Sequence
 from datetime import timedelta

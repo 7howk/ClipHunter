@@ -2,29 +2,82 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
-from cliphunter.domain.entities import GeneratedClip, Highlight, TranscriptSegment, VideoProject
+from cliphunter.domain.entities import (
+    GeneratedClip,
+    Highlight,
+    Project,
+    TranscriptSegment,
+    User,
+    Video,
+)
+
+
+class UserRepository(Protocol):
+    async def add(self, user: User) -> None: ...
+
+    async def get_by_username(self, username: str) -> User | None: ...
+
+
+class SessionRepository(Protocol):
+    async def add(self, token_hash: str, user_id: UUID, expires_at: datetime) -> None: ...
+
+    async def get_user(self, token_hash: str) -> User | None: ...
+
+    async def delete(self, token_hash: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class ProjectSummary:
+    project: Project
+    video_count: int
 
 
 class ProjectRepository(Protocol):
-    async def add(self, project: VideoProject) -> None: ...
+    async def add(self, project: Project) -> None: ...
 
-    async def get(self, project_id: UUID, *, for_update: bool = False) -> VideoProject | None: ...
+    async def get(
+        self, project_id: UUID, *, owner_id: UUID, for_update: bool = False
+    ) -> ProjectSummary | None: ...
 
-    async def list(self, *, limit: int, offset: int) -> tuple[list[VideoProject], int]: ...
+    async def list(
+        self, *, owner_id: UUID, limit: int, offset: int
+    ) -> tuple[list[ProjectSummary], int]: ...
 
-    async def save(self, project: VideoProject) -> None: ...
+    async def save(self, project: Project) -> None: ...
 
     async def delete(self, project_id: UUID) -> None: ...
+
+
+class VideoRepository(Protocol):
+    async def add(self, video: Video) -> None: ...
+
+    async def list_storage_keys(self, project_id: UUID) -> list[str]:
+        """Lock the project's videos and return their originals and clips for deletion."""
+        ...
+
+    async def get(
+        self, video_id: UUID, *, owner_id: UUID | None = None, for_update: bool = False
+    ) -> Video | None:
+        """Return the video; with owner_id, only when that user owns its project."""
+        ...
+
+    async def list(
+        self, *, project_id: UUID, limit: int, offset: int
+    ) -> tuple[list[Video], int]: ...
+
+    async def save(self, video: Video) -> None: ...
+
+    async def delete(self, video_id: UUID) -> None: ...
 
 
 class TranscriptRepository(Protocol):
     async def add_many(self, segments: Sequence[TranscriptSegment]) -> None: ...
 
-    async def delete_for_project(self, project_id: UUID) -> None: ...
+    async def delete_for_video(self, video_id: UUID) -> None: ...
 
 
 class HighlightRepository(Protocol):
@@ -32,9 +85,9 @@ class HighlightRepository(Protocol):
 
     async def get(self, highlight_id: UUID) -> Highlight | None: ...
 
-    async def list_for_project(self, project_id: UUID, *, min_score: int) -> list[Highlight]: ...
+    async def list_for_video(self, video_id: UUID, *, min_score: int) -> list[Highlight]: ...
 
-    async def delete_for_project(self, project_id: UUID) -> None: ...
+    async def delete_for_video(self, video_id: UUID) -> None: ...
 
 
 class ClipRepository(Protocol):
@@ -44,7 +97,7 @@ class ClipRepository(Protocol):
 
     async def add_or_get_active(self, clip: GeneratedClip) -> GeneratedClip: ...
 
-    async def list_for_project(self, project_id: UUID) -> list[GeneratedClip]: ...
+    async def list_for_video(self, video_id: UUID) -> list[GeneratedClip]: ...
 
     async def save(self, clip: GeneratedClip) -> None: ...
 
@@ -75,17 +128,19 @@ class StorageCleanupRepository(Protocol):
 
 
 @dataclass(frozen=True)
-class ProcessingClaim:
-    project: VideoProject
+class VideoClaim:
+    video: Video
     token: UUID
     attempt: int
 
 
-class ProcessingQueue(Protocol):
-    async def claim(self, lease: timedelta) -> ProcessingClaim | None: ...
+class VideoQueue(Protocol):
+    """Lease-based queue over videos in one status (importing or processing)."""
 
-    async def renew(self, claim: ProcessingClaim, lease: timedelta) -> bool: ...
+    async def claim(self, lease: timedelta) -> VideoClaim | None: ...
 
-    async def lock_claimed_project(self, claim: ProcessingClaim) -> VideoProject | None: ...
+    async def renew(self, claim: VideoClaim, lease: timedelta) -> bool: ...
 
-    async def reset(self, project_id: UUID) -> None: ...
+    async def lock_claimed_video(self, claim: VideoClaim) -> Video | None: ...
+
+    async def reset(self, video_id: UUID) -> None: ...

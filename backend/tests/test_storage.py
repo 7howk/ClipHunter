@@ -19,13 +19,31 @@ async def test_s3_adapter_uses_bounded_transfer(tmp_path: Path) -> None:
     path.write_bytes(b"abc")
     client = MagicMock()
     storage = S3ObjectStorage(client, "bucket")
-    await storage.upload(path, "projects/id/original/id.mp4", "video/mp4")
+    await storage.upload(path, "videos/id/original/id.mp4", "video/mp4")
     args = client.upload_file.call_args
-    assert args.args == (str(path), "bucket", "projects/id/original/id.mp4")
+    assert args.args == (str(path), "bucket", "videos/id/original/id.mp4")
     assert args.kwargs["ExtraArgs"] == {"ContentType": "video/mp4"}
     config = args.kwargs["Config"]
-    assert config.multipart_chunksize == 8 * 1024 * 1024
-    assert config.max_concurrency == 1 and not config.use_threads
+    assert config.multipart_chunksize == 64 * 1024 * 1024
+    assert config.max_concurrency == 8 and config.use_threads
+
+
+def test_internal_signature_uses_internal_host_for_workers() -> None:
+    settings = Settings(
+        _env_file=None,
+        s3_endpoint_url="http://minio:9000",
+        s3_public_endpoint_url="http://localhost:19000",
+        s3_access_key="test-access-key",
+        s3_secret_key="test-secret-key",
+    )
+    adapter = create_storage(settings)
+    assert adapter is not None
+    try:
+        signed = urlsplit(adapter.sign_internal("videos/id/original/a.mp4", expires_in=600))
+        assert signed.netloc == "minio:9000"
+        assert parse_qs(signed.query)["X-Amz-Expires"] == ["600"]
+    finally:
+        adapter.close()
 
 
 def test_download_signature_uses_public_host_and_attachment() -> None:
@@ -39,9 +57,9 @@ def test_download_signature_uses_public_host_and_attachment() -> None:
     adapter = create_storage(settings)
     assert adapter is not None
     try:
-        signed = urlsplit(adapter.sign_download("projects/clip.mp4", "clip.mp4", expires_in=7200))
+        signed = urlsplit(adapter.sign_download("videos/clip.mp4", "clip.mp4", expires_in=7200))
         assert signed.netloc == "localhost:19000"
-        assert signed.path == "/cliphunter/projects/clip.mp4"
+        assert signed.path == "/cliphunter/videos/clip.mp4"
         query = parse_qs(signed.query)
         assert query["X-Amz-Expires"] == ["7200"]
         assert query["response-content-disposition"] == ['attachment; filename="clip.mp4"']

@@ -103,10 +103,18 @@ def transcript_batches(segments: Sequence[TranscriptSegment]) -> Iterator[tuple[
 
 
 class GroqAnalysis:
-    def __init__(self, client: AsyncClient, *, stt_model: str, llm_model: str) -> None:
+    def __init__(
+        self,
+        client: AsyncClient,
+        *,
+        stt_model: str,
+        llm_model: str,
+        ranking_concurrency: int = 3,
+    ) -> None:
         self.client = client
         self.stt_model = stt_model
         self.llm_model = llm_model
+        self.ranking_concurrency = ranking_concurrency
 
     async def transcribe(self, path: Path) -> list[SpeechSegment]:
         if path.stat().st_size > MAX_AUDIO_BYTES:
@@ -137,8 +145,21 @@ class GroqAnalysis:
 
     async def rank(self, segments: Sequence[TranscriptSegment]) -> list[Highlight]:
         highlights: dict[tuple[int, int], Highlight] = {}
-        for start, stop, transcript in transcript_batches(segments):
-            ranking = await self._rank_batch(transcript)
+        batches = list(transcript_batches(segments))
+        slots = asyncio.Semaphore(self.ranking_concurrency)
+
+        async def rank_batch(transcript: str) -> Ranking:
+            async with slots:
+                return await self._rank_batch(transcript)
+
+        # Long streams make dozens of batches: rank several at once, merge in order.
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                rankings = [tasks.create_task(rank_batch(batch[2])) for batch in batches]
+        except ExceptionGroup as group:
+            raise group.exceptions[0] from None
+        for (start, stop, _), task in zip(batches, rankings, strict=True):
+            ranking = task.result()
             for item in ranking.highlights:
                 first, last = item.start_segment, item.end_segment
                 if not start <= first <= last < stop:
@@ -149,7 +170,7 @@ class GroqAnalysis:
                 previous = highlights.get((first, last))
                 if previous is None or item.score > previous.score:
                     highlights[first, last] = Highlight(
-                        project_id=segments[first].project_id,
+                        video_id=segments[first].video_id,
                         start_time=start_time,
                         end_time=end_time,
                         score=item.score,
