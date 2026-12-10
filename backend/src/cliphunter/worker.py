@@ -56,13 +56,24 @@ async def run(settings: Settings, *, groq_transport: AsyncBaseTransport | None =
 
     storage = create_storage(settings)
     key = settings.groq_api_key.get_secret_value().strip() if settings.groq_api_key else ""
+    llm_key = settings.llm_api_key.get_secret_value().strip() if settings.llm_api_key else ""
+    # Never send the Groq key to another provider.
+    ranking_key = llm_key if settings.llm_base_url else key
     try:
-        async with AsyncClient(
-            base_url="https://api.groq.com/openai/v1/",
-            headers={"Authorization": f"Bearer {key}"} if key else {},
-            timeout=settings.groq_timeout_seconds,
-            transport=groq_transport,
-        ) as client:
+        async with (
+            AsyncClient(
+                base_url="https://api.groq.com/openai/v1/",
+                headers={"Authorization": f"Bearer {key}"} if key else {},
+                timeout=settings.groq_timeout_seconds,
+                transport=groq_transport,
+            ) as client,
+            AsyncClient(
+                base_url=settings.llm_base_url or "https://api.groq.com/openai/v1/",
+                headers={"Authorization": f"Bearer {ranking_key}"} if ranking_key else {},
+                timeout=settings.groq_timeout_seconds,
+                transport=groq_transport,
+            ) as llm_client,
+        ):
             groq = GroqAnalysis(
                 client,
                 stt_model=settings.groq_stt_model,
@@ -70,6 +81,9 @@ async def run(settings: Settings, *, groq_transport: AsyncBaseTransport | None =
                 stt_fallbacks=Settings.model_list(settings.groq_stt_fallback_models),
                 llm_fallbacks=Settings.model_list(settings.groq_llm_fallback_models),
                 ranking_concurrency=settings.ranking_concurrency,
+                spread_models=settings.ranking_spread_models,
+                llm_client=llm_client,
+                reasoning_effort=settings.llm_reasoning_effort or None,
             )
             analyze = (
                 AnalyzeVideo(

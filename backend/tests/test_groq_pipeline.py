@@ -221,7 +221,7 @@ def wave_file(tmp_path: Path) -> Path:
 @pytest.mark.parametrize(
     ("status", "attempts", "expected"),
     [
-        (401, 1, "Проверьте доступ"),
+        (401, 1, "Проверьте ключ API"),
         (413, 1, "превышает допустимый размер"),
         (503, 5, "временно недоступен"),
         (None, 5, "временно недоступен"),
@@ -294,7 +294,7 @@ async def test_endless_rate_limit_is_bounded_and_backs_off(
 
     async with AsyncClient(base_url=BASE_URL, transport=MockTransport(handle)) as client:
         groq = GroqAnalysis(client, stt_model=STT, llm_model=LLM, stt_fallbacks=["other"])
-        with pytest.raises(AnalysisFailed, match="Лимит бесплатного Groq"):
+        with pytest.raises(AnalysisFailed, match="Лимит сервиса обработки"):
             await groq.transcribe(wave_file(tmp_path))
     # Exponential backoff up to a minute: about 25 calls per model, not thousands.
     assert calls < 60
@@ -328,3 +328,53 @@ async def test_pcm_chunks_use_exact_sample_offsets(tmp_path: Path) -> None:
     ]
     with wave.open(str(chunks[-1].path), "rb") as tail:
         assert tail.getnframes() == 13
+
+
+async def test_batches_start_on_different_models_to_use_both_quotas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("cliphunter.infrastructure.groq.MAX_LLM_TRANSCRIPT_BYTES", 200)
+    video = make_video(title="Pipeline")
+    segments = [
+        TranscriptSegment(video_id=video.id, start_time=i * 2, end_time=i * 2 + 1, text=t * 4)
+        for i, t in enumerate(["Первая реплика ряда ", "Вторая реплика ряда "])
+    ]
+    used: list[tuple[int, str]] = []
+
+    def handle(request: Request) -> Response:
+        payload = json.loads(request.content)
+        first_id = json.loads(payload["messages"][1]["content"])[0]["id"]
+        used.append((first_id, payload["model"]))
+        return choice([candidate(start_segment=first_id, end_segment=first_id)])
+
+    async with AsyncClient(base_url=BASE_URL, transport=MockTransport(handle)) as client:
+        groq = GroqAnalysis(
+            client, stt_model=STT, llm_model=LLM, llm_fallbacks=["second"], ranking_concurrency=2
+        )
+        highlights = await groq.rank(segments)
+    assert sorted(used) == [(0, LLM), (1, "second")]
+    assert len(highlights) == 2
+
+
+async def test_model_missing_at_provider_is_skipped_and_reasoning_can_be_omitted() -> None:
+    video = make_video(title="Pipeline")
+    segments = [
+        TranscriptSegment(video_id=video.id, start_time=0, end_time=1, text="Тест"),
+    ]
+    payloads: list[dict[str, object]] = []
+
+    def handle(request: Request) -> Response:
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        if payload["model"] == "unknown":
+            return Response(404, json={"error": {"code": "model_not_found"}})
+        return choice([candidate(start_segment=0, end_segment=0)])
+
+    async with AsyncClient(base_url=BASE_URL, transport=MockTransport(handle)) as client:
+        groq = GroqAnalysis(
+            client, stt_model=STT, llm_model="unknown", llm_fallbacks=[LLM], reasoning_effort=None
+        )
+        highlights = await groq.rank(segments)
+    assert len(highlights) == 1
+    assert [p["model"] for p in payloads] == ["unknown", LLM]
+    assert all("reasoning_effort" not in p for p in payloads)

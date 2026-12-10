@@ -146,6 +146,12 @@ class ClipOutput(BaseModel):
     created_at: datetime
 
 
+class VideoSource(BaseModel):
+    url: str
+    expires_at: datetime
+    content_type: str
+
+
 class ClipDownload(BaseModel):
     url: str
     expires_at: datetime

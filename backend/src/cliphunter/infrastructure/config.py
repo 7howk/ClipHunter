@@ -50,7 +50,14 @@ class Settings(BaseSettings):
     worker_clip_concurrency: int = Field(default=3, ge=1, le=16)
     transcription_concurrency: int = Field(default=3, ge=1, le=16)
     ranking_concurrency: int = Field(default=2, ge=1, le=16)
-    ytdlp_format: str = Field(default="bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", min_length=1)
+    # H.264 + AAC first: browsers play it in the preview player. Others are fallbacks.
+    ytdlp_format: str = Field(
+        default=(
+            "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][height<=1080]"
+            "/bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
+        ),
+        min_length=1,
+    )
     ytdlp_cookies_file: Path | None = None
     ytdlp_concurrent_fragments: int = Field(default=8, ge=1, le=32)
     groq_api_key: SecretStr | None = None
@@ -59,7 +66,23 @@ class Settings(BaseSettings):
     # Comma-separated models tried in order once the primary model's quota is spent.
     groq_stt_fallback_models: str = "whisper-large-v3"
     groq_llm_fallback_models: str = "openai/gpt-oss-20b"
+    # Optional OpenAI-compatible provider for ranking; empty means Groq with GROQ_API_KEY.
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    llm_reasoning_effort: str = "low"
+    # Start ranking batches on the primary and fallback models in turn (parallel quotas).
+    ranking_spread_models: bool = True
     groq_timeout_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
+
+    @field_validator("llm_base_url", mode="before")
+    @classmethod
+    def validate_llm_base_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+            raise ValueError("LLM_BASE_URL должен быть HTTPS-адресом без учётных данных")
+        return value.rstrip("/") + "/"
 
     @field_validator("ytdlp_cookies_file", mode="before")
     @classmethod
@@ -100,6 +123,8 @@ class Settings(BaseSettings):
             and self.s3_secret_key.get_secret_value()
         ):
             raise ValueError("Для S3 требуются S3_ACCESS_KEY и S3_SECRET_KEY")
+        if self.llm_base_url and not (self.llm_api_key and self.llm_api_key.get_secret_value()):
+            raise ValueError("Для LLM_BASE_URL требуется LLM_API_KEY")
         return self
 
     @staticmethod

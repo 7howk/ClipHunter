@@ -29,7 +29,7 @@ RATE_LIMIT_BUDGET = 20 * 60
 EXHAUSTED_COOLDOWN = 60 * 60
 MAX_BACKOFF = 60.0
 QUOTA_EXHAUSTED = (
-    "Лимит бесплатного Groq исчерпан (часовой или дневной). Повторите обработку позже "
+    "Лимит сервиса обработки исчерпан (часовой или дневной). Повторите обработку позже "
     "или подключите платный тариф."
 )
 logger = logging.getLogger(__name__)
@@ -204,11 +204,18 @@ class GroqAnalysis:
         stt_fallbacks: Sequence[str] = (),
         llm_fallbacks: Sequence[str] = (),
         ranking_concurrency: int = 3,
+        spread_models: bool = True,
+        llm_client: AsyncClient | None = None,
+        reasoning_effort: str | None = "low",
     ) -> None:
         self.client = client
+        # Ranking may use another OpenAI-compatible provider than speech-to-text.
+        self.llm_client = llm_client if llm_client is not None else client
+        self.reasoning_effort = reasoning_effort
         self.stt_models = list(dict.fromkeys([stt_model, *stt_fallbacks]))
         self.llm_models = list(dict.fromkeys([llm_model, *llm_fallbacks]))
         self.ranking_concurrency = ranking_concurrency
+        self.spread_models = spread_models
         self.limits: dict[str, ModelLimits] = {}
 
     async def transcribe(self, path: Path) -> list[SpeechSegment]:
@@ -243,10 +250,14 @@ class GroqAnalysis:
         batches = list(transcript_batches(segments))
         slots = asyncio.Semaphore(self.ranking_concurrency)
 
-        async def rank_batch(transcript: str) -> Ranking | None:
+        async def rank_batch(index: int, transcript: str) -> Ranking | None:
+            # Each model has its own quota: start batches on different models in turn
+            # so several free quotas work in parallel; the rest stay as fallbacks.
+            shift = index % len(self.llm_models) if self.spread_models else 0
+            models = self.llm_models[shift:] + self.llm_models[:shift]
             async with slots:
                 try:
-                    return await self._rank_batch(transcript)
+                    return await self._rank_batch(transcript, models)
                 except InvalidModelOutput:
                     # One malformed answer must not sink a whole stream: skip this part.
                     logger.warning("Skipping a transcript batch after invalid model output")
@@ -255,7 +266,10 @@ class GroqAnalysis:
         # Long streams make dozens of batches: rank several at once, merge in order.
         try:
             async with asyncio.TaskGroup() as tasks:
-                rankings = [tasks.create_task(rank_batch(batch[2])) for batch in batches]
+                rankings = [
+                    tasks.create_task(rank_batch(index, batch[2]))
+                    for index, batch in enumerate(batches)
+                ]
         except ExceptionGroup as group:
             raise group.exceptions[0] from None
         results = [task.result() for task in rankings]
@@ -286,9 +300,9 @@ class GroqAnalysis:
                     )
         return sorted(highlights.values(), key=lambda item: (-item.score, item.start_time))
 
-    async def _rank_batch(self, transcript: str) -> Ranking:
+    async def _rank_batch(self, transcript: str, models: Sequence[str]) -> Ranking:
         body = await self._request(
-            lambda model: self.client.post(
+            lambda model: self.llm_client.post(
                 "chat/completions",
                 json={
                     "model": model,
@@ -297,7 +311,9 @@ class GroqAnalysis:
                         {"role": "user", "content": transcript},
                     ],
                     "max_completion_tokens": 1800,
-                    "reasoning_effort": "low",
+                    **(
+                        {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
+                    ),
                     "response_format": {
                         "type": "json_schema",
                         "json_schema": {
@@ -308,7 +324,7 @@ class GroqAnalysis:
                     },
                 },
             ),
-            self.llm_models,
+            models,
         )
         try:
             response = ChatResponse.model_validate_json(body)
@@ -353,10 +369,14 @@ class GroqAnalysis:
                         continue
                     logger.warning("Groq model %s keeps producing invalid output", model)
                     break
+                if status == 404:
+                    # The provider does not serve this model: use the next one.
+                    logger.warning("Model %s is not available, trying next model", model)
+                    break
                 if status == 413:
                     raise AnalysisFailed("Часть аудио превышает допустимый размер для расшифровки.")
                 if status in (401, 403):
-                    raise AnalysisFailed("Сервис обработки недоступен. Проверьте доступ к Groq.")
+                    raise AnalysisFailed("Сервис обработки недоступен. Проверьте ключ API.")
                 if status is not None and status != 408 and status < 500:
                     raise AnalysisFailed("Сервис обработки отклонил запрос. Попробуйте снова.")
                 failures += 1
