@@ -95,6 +95,18 @@ function handleAuth({ verb, parts, body }: ParsedRequest): Result | null {
     if (!credentials) return fail(401, 'invalid_credentials', 'Неверное имя или пароль');
     return { data: mockDb.login(credentials.username, credentials.password) };
   }
+  if (action === 'password' && verb === 'POST') {
+    if (!mockDb.me()) return unauthorized();
+    const { current_password: current, new_password: next } = (body ?? {}) as {
+      current_password?: unknown;
+      new_password?: unknown;
+    };
+    if (typeof current !== 'string' || typeof next !== 'string') return invalid();
+    if (next.length < 8 || next.length > 128) return invalid();
+    return mockDb.changePassword(current, next)
+      ? { data: null }
+      : fail(401, 'invalid_credentials', 'Неверный текущий пароль');
+  }
   if (action === 'logout' && verb === 'POST') {
     mockDb.logout();
     return { data: null };
@@ -227,7 +239,27 @@ async function handleVideos({ verb, parts, params, body }: ParsedRequest): Promi
 
   if (action === 'highlights' && verb === 'GET') {
     if (!mockDb.getVideo(videoId)) return notFound('Видео');
-    return { data: { items: mockDb.listHighlights(videoId), min_score: mockDb.minScore } };
+    const requested = params.min_score;
+    const minScore =
+      requested === undefined ? mockDb.getSettings()?.min_score : readScore(requested);
+    if (minScore === null || minScore === undefined) return invalid();
+    return { data: { items: mockDb.listHighlights(videoId, minScore), min_score: minScore } };
+  }
+  return null;
+}
+
+function readScore(value: unknown): number | null {
+  const score = typeof value === 'string' ? Number(value) : value;
+  return typeof score === 'number' && Number.isInteger(score) && score >= 0 && score <= 100
+    ? score
+    : null;
+}
+
+function handleSettings({ verb, body }: ParsedRequest): Result | null {
+  if (verb === 'GET') return { data: mockDb.getSettings() };
+  if (verb === 'PATCH') {
+    const minScore = readScore((body as { min_score?: unknown } | undefined)?.min_score);
+    return minScore === null ? invalid() : { data: mockDb.updateSettings(minScore) };
   }
   return null;
 }
@@ -277,7 +309,9 @@ export async function handleMockRequest(request: ParsedRequest): Promise<Result>
       ? await handleProjects(request)
       : parts[0] === 'videos'
         ? await handleVideos(request)
-        : handleHighlightsAndClips(request);
+        : parts[0] === 'settings'
+          ? handleSettings(request)
+          : handleHighlightsAndClips(request);
   return handled ?? fail(404, 'http_error', 'Not Found');
 }
 

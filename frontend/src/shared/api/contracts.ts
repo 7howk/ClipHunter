@@ -16,6 +16,17 @@ export interface CredentialsDto {
   password: string;
 }
 
+/** Тело POST /auth/password: новый пароль 8..128 символов. */
+export interface ChangePasswordDto {
+  current_password: string;
+  new_password: string;
+}
+
+/** Настройки пользователя: порог интересности — целое 0..100, по умолчанию 60. */
+export interface UserSettingsDto {
+  min_score: number;
+}
+
 /** Проект — папка пользователя, в которой лежит много видео. */
 export interface ProjectDto {
   id: string;

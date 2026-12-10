@@ -30,6 +30,10 @@ export const router = createBrowserRouter([
             lazy: async () => ({ Component: (await import('@/pages/projects')).ProjectsPage }),
           },
           {
+            path: routes.settings,
+            lazy: async () => ({ Component: (await import('@/pages/settings')).SettingsPage }),
+          },
+          {
             path: routes.projectPattern,
             lazy: async () => ({ Component: (await import('@/pages/project')).ProjectPage }),
           },

@@ -1,4 +1,10 @@
-import { baseApi, type CredentialsDto, type UserDto } from '@/shared/api';
+import {
+  baseApi,
+  type ChangePasswordDto,
+  type CredentialsDto,
+  type UserDto,
+  type UserSettingsDto,
+} from '@/shared/api';
 
 /**
  * Сессия — HttpOnly cookie, её ставит backend. Клиент узнаёт, кто вошёл,
@@ -37,6 +43,22 @@ export const userApi = baseApi.injectEndpoints({
     }),
 
     // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void делает аргумент RTK Query необязательным
+    getSettings: build.query<UserSettingsDto, void>({
+      query: () => '/settings',
+      providesTags: ['Settings'],
+    }),
+
+    // Порог меняет выдачу моментов, поэтому списки хайлайтов перечитываются
+    updateSettings: build.mutation<UserSettingsDto, UserSettingsDto>({
+      query: (body) => ({ url: '/settings', method: 'PATCH', body }),
+      invalidatesTags: ['Settings', 'Highlight'],
+    }),
+
+    changePassword: build.mutation<null, ChangePasswordDto>({
+      query: (body) => ({ url: '/auth/password', method: 'POST', body }),
+    }),
+
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void делает аргумент RTK Query необязательным
     logout: build.mutation<null, void>({
       query: () => ({ url: '/auth/logout', method: 'POST' }),
       // Данные прошлого пользователя не должны пережить выход
@@ -52,4 +74,12 @@ export const userApi = baseApi.injectEndpoints({
   }),
 });
 
-export const { useGetMeQuery, useRegisterMutation, useLoginMutation, useLogoutMutation } = userApi;
+export const {
+  useGetMeQuery,
+  useRegisterMutation,
+  useLoginMutation,
+  useLogoutMutation,
+  useGetSettingsQuery,
+  useUpdateSettingsMutation,
+  useChangePasswordMutation,
+} = userApi;

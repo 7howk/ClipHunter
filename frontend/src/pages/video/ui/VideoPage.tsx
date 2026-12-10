@@ -1,5 +1,5 @@
 import { ChevronLeft } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 
 import { useGetVideoHighlightsQuery } from '@/entities/highlight';
@@ -10,6 +10,7 @@ import {
   useGetVideoStatusQuery,
   videoApi,
 } from '@/entities/video';
+import { useGetSettingsQuery } from '@/entities/user';
 import { DeleteVideoButton } from '@/features/delete-video';
 import { getErrorMessage } from '@/shared/api';
 import { routes } from '@/shared/config';
@@ -20,10 +21,13 @@ import { SiteHeader } from '@/widgets/site-header';
 import { HighlightsWorkspace } from './HighlightsWorkspace';
 import { ProcessingStatus } from './ProcessingStatus';
 import { StartProcessing } from './StartProcessing';
+import { ThresholdBar } from './ThresholdBar';
 
 import styles from './VideoPage.module.css';
 
 const POLL_MS = 1500;
+/** Пауза после последнего движения ползунка перед запросом моментов. */
+const THRESHOLD_DEBOUNCE_MS = 300;
 
 export function VideoPage() {
   const { videoId = '' } = useParams();
@@ -51,11 +55,23 @@ export function VideoPage() {
     if (final) void refetchVideo();
   }, [final, refetchVideo]);
   const completed = status?.status === 'completed';
+  const { data: settings } = useGetSettingsQuery(undefined, { skip: !completed });
+  // Порог страницы временный: null — действует порог из настроек. В настройки он не пишется
+  const [override, setOverride] = useState<number | null>(null);
+  const [requested, setRequested] = useState<number | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setRequested(override), THRESHOLD_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [override]);
   const {
     data: highlights,
     error: highlightsError,
     isLoading: highlightsLoading,
-  } = useGetVideoHighlightsQuery(videoId, { skip: !completed });
+  } = useGetVideoHighlightsQuery(
+    { videoId, minScore: requested ?? undefined },
+    { skip: !completed },
+  );
+  const thresholdValue = override ?? highlights?.min_score ?? settings?.min_score;
 
   const error = videoError ?? statusError;
 
@@ -194,6 +210,10 @@ export function VideoPage() {
         </Notice>
       )}
 
+      {completed && thresholdValue !== undefined && (
+        <ThresholdBar value={thresholdValue} saved={settings?.min_score} onChange={setOverride} />
+      )}
+
       {completed &&
         highlights &&
         (highlights.items.length > 0 ? (
@@ -203,7 +223,15 @@ export function VideoPage() {
             minScore={highlights.min_score}
           />
         ) : (
-          <EmptyResult projectLink={projectLink} />
+          <section className={styles.empty} aria-labelledby="below-title">
+            <PixelHeading id="below-title" size="lg">
+              Пусто
+            </PixelHeading>
+            <p className={styles.emptyText}>
+              Все найденные моменты ниже порога {highlights.min_score}. Понизьте порог, чтобы их
+              увидеть
+            </p>
+          </section>
         ))}
     </Shell>
   );

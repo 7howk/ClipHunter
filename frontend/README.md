@@ -27,9 +27,9 @@
 ```text
 src/
 ├── app/        # точка входа, store, роутер, layout, глобальные стили и токены
-├── pages/      # landing, auth, projects, project, video, not-found; блоки одной страницы
+├── pages/      # landing, auth, projects, project, video, settings, not-found; блоки одной страницы
 ├── widgets/    # site-header, site-footer — общие для нескольких страниц
-├── features/   # auth, add-video, delete-project, delete-video, select-highlights, generate-clips
+├── features/   # auth, add-video, delete-project, delete-video, select-highlights, generate-clips, min-score, change-password
 ├── entities/   # user, project, video, highlight, clip, system — домен API: endpoints, модели, UI
 └── shared/     # api (baseApi, контракты, имитация), config, lib (форматы, WebGL), ui-kit
 ```
@@ -46,6 +46,7 @@ src/
 | `/projects`            | вошедшие | Кабинет: свои проекты с числом видео, создание, переименование, удаление с подтверждением    |
 | `/projects/:projectId` | вошедшие | Проект-папка: добавление видео («Ссылка» или «Файл») и список видео со статусами и этапами   |
 | `/videos/:videoId`     | вошедшие | Видео: скачивание и обработка, найденные моменты, плеер с таймлайном, выбор и нарезка клипов |
+| `/settings`            | вошедшие | Настройки: порог интересности (0–100, со шкалой оценки) и смена пароля                       |
 | `/upload`              | все      | Устаревший адрес: перенаправляет на `/projects`                                              |
 
 Защищённые маршруты проверяет `RequireAuth` (`src/app/layouts`): без сессии
@@ -68,6 +69,8 @@ backend. Сессия — HttpOnly cookie `cliphunter_session`: клиент н�
 | Индикатор в футере              | `GET /health`                                                                         |
 | Регистрация, вход, выход        | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`                        |
 | Кто вошёл                       | `GET /auth/me`                                                                        |
+| Смена пароля                    | `POST /auth/password`                                                                 |
+| Порог интересности              | `GET /settings`, `PATCH /settings`                                                    |
 | Список проектов, создание       | `GET /projects?limit=&offset=`, `POST /projects`                                      |
 | Проект: открыть, переименовать  | `GET /projects/{id}`, `PATCH /projects/{id}`                                          |
 | Удаление проекта                | `DELETE /projects/{id}`                                                               |
@@ -76,7 +79,7 @@ backend. Сессия — HttpOnly cookie `cliphunter_session`: клиент н�
 | Добавление файлом               | `POST /projects/{id}/videos`, `POST /videos/{id}/upload`, `POST /videos/{id}/process` |
 | Видео и прогресс                | `GET /videos/{id}`, `GET /videos/{id}/status`                                         |
 | Повторный запуск обработки      | `POST /videos/{id}/process`                                                           |
-| Список моментов                 | `GET /videos/{id}/highlights`                                                         |
+| Список моментов, порог видео    | `GET /videos/{id}/highlights?min_score=`                                              |
 | Нарезка и повтор                | `POST /highlights/{id}/generate`, `GET /clips/{id}`                                   |
 | Скачивание клипа                | `GET /clips/{id}/download`                                                            |
 | Удаление видео с подтверждением | `DELETE /videos/{id}`                                                                 |

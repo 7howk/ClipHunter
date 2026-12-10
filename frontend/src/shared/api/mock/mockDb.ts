@@ -5,6 +5,7 @@ import type {
   HighlightDto,
   ProjectDto,
   UserDto,
+  UserSettingsDto,
   VideoDto,
   VideoStage,
   VideoStatusDto,
@@ -35,7 +36,7 @@ interface MockClip extends GeneratedClipDto {
   requestedAt: number;
 }
 
-const MIN_SCORE = 60;
+const DEFAULT_MIN_SCORE = 60;
 /** Короче этого видео имитация считает «пустым» — чтобы было видно честное пустое состояние. */
 const MIN_DURATION_FOR_HIGHLIGHTS = 30;
 
@@ -105,6 +106,8 @@ const projects = new Map<string, MockProject>();
 const videos = new Map<string, MockVideo>();
 const highlights = new Map<string, HighlightDto>();
 const clips = new Map<string, MockClip>();
+/** Настройки по id пользователя. */
+const settings = new Map<string, UserSettingsDto>();
 /** Сессия живёт в памяти вкладки, как cookie, которую в имитации никто не ставит. */
 let session: UserDto | null = null;
 
@@ -202,11 +205,12 @@ function generateHighlights(video: MockVideo) {
       video_id: video.id,
       start_time: Math.round(start * 10) / 10,
       end_time: Math.round((start + length) * 10) / 10,
-      score: Math.round(52 + random() * 44),
+      // Оценки от 30 до 96: часть моментов ниже порога по умолчанию, чтобы порог было видно
+      score: Math.round(30 + random() * 66),
       ...sample,
     };
-    // Как в backend: ниже порога HIGHLIGHT_MIN_SCORE момент в список не попадает
-    if (item.score >= MIN_SCORE) highlights.set(item.id, item);
+    // Как в backend: хранятся все моменты, порог применяется при выдаче
+    highlights.set(item.id, item);
   }
 }
 
@@ -262,8 +266,6 @@ const touch = (projectId: string) => {
 };
 
 export const mockDb = {
-  minScore: MIN_SCORE,
-
   // Аккаунты
   register(username: string, password: string): UserDto | 'conflict' {
     const key = username.toLowerCase();
@@ -281,6 +283,29 @@ export const mockDb = {
     users.set(key, user);
     session = toUserDto(user);
     return session;
+  },
+
+  /** Смена пароля: неверный текущий пароль — false. Сессия остаётся. */
+  changePassword(current: string, next: string): boolean {
+    const user = session
+      ? [...users.values()].find((candidate) => candidate.id === session?.id)
+      : undefined;
+    if (!user || user.password !== current) return false;
+    user.password = next;
+    return true;
+  },
+
+  // Настройки
+  getSettings(): UserSettingsDto | undefined {
+    if (!session) return undefined;
+    return { ...(settings.get(session.id) ?? { min_score: DEFAULT_MIN_SCORE }) };
+  },
+
+  updateSettings(minScore: number): UserSettingsDto | undefined {
+    if (!session) return undefined;
+    const next = { min_score: minScore };
+    settings.set(session.id, next);
+    return { ...next };
   },
 
   logout() {
@@ -419,9 +444,9 @@ export const mockDb = {
   },
 
   // Хайлайты и клипы
-  listHighlights(videoId: string): HighlightDto[] {
+  listHighlights(videoId: string, minScore: number): HighlightDto[] {
     return [...highlights.values()]
-      .filter((item) => item.video_id === videoId)
+      .filter((item) => item.video_id === videoId && item.score >= minScore)
       .sort((a, b) => b.score - a.score);
   },
 

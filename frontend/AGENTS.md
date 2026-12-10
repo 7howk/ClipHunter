@@ -18,7 +18,7 @@
 оценивает фрагменты (LLM), а клиент показывает найденные моменты с
 таймкодами и позволяет нарезать выбранные в клипы для Shorts, TikTok и т. п.
 
-Клиент решает пять задач:
+Клиент решает шесть задач:
 
 1. **Лендинг (`/`)** объясняет, что делает продукт, и ведёт в кабинет.
 2. **Аккаунт (`/login`, `/register`)**: у каждого пользователя свои данные,
@@ -27,7 +27,8 @@
 4. **Проект (`/projects/:projectId`)** добавляет видео ссылкой (YouTube,
    Twitch и всё, что умеет yt-dlp) или файлом и показывает список видео со
    статусами.
-5. **Видео (`/videos/:videoId`)** показывает прогресс, найденные моменты,
+5. **Настройки (`/settings`)**: порог интересности и смена пароля.
+6. **Видео (`/videos/:videoId`)** показывает прогресс, найденные моменты,
    плеер с таймлайном, выбор и нарезку клипов.
 
 Главный продуктовый принцип, который клиент обязан соблюдать: **не выдумывать
@@ -105,7 +106,7 @@ ESLint (`no-restricted-imports`) и Steiger (`npm run lint:fsd`).
 
 - **Данные с сервера — только RTK Query.** Сущность регистрирует endpoints
   через `baseApi.injectEndpoints`. Ответы API не копируются в слайсы.
-- **Теги кеша:** `User`, `Project`, `Video`, `Highlight`, `Clip`. Мутация инвалидирует то, что
+- **Теги кеша:** `User`, `Settings`, `Project`, `Video`, `Highlight`, `Clip`. Мутация инвалидирует то, что
   меняет; списки используют тег `{ type, id: 'LIST' }`.
 - **Polling** включается только пока данные реально меняются (статус
   `importing` или `processing`, клип не готов). Чтобы выключить опрос без эффекта, состояние
@@ -146,7 +147,13 @@ ESLint (`no-restricted-imports`) и Steiger (`npm run lint:fsd`).
 - **Видео:** `GET` и `DELETE /videos/{id}`; `GET /videos/{id}/status` (этап
   `downloading` при импорте, `error` при `import_failed` и `failed`);
   `POST /videos/{id}/upload`; `POST /videos/{id}/process`;
-  `GET /videos/{id}/highlights`.
+  `GET /videos/{id}/highlights?min_score=` (без параметра применяется порог
+  из настроек; `completed` с пустым списком значит «все моменты ниже порога»).
+- **Настройки:** `GET` и `PATCH /settings` (`min_score` 0..100, по умолчанию 60,
+  тег кеша `Settings`; смена порога инвалидирует `Highlight`) и
+  `POST /auth/password` (неверный текущий пароль — 401 `invalid_credentials`).
+  Порог на странице видео временный, в настройки он пишется только действием
+  «Сделать порогом по умолчанию».
 - **Хайлайты и клипы:** `GET /highlights/{id}`, `POST /highlights/{id}/generate`,
   `GET /clips/{id}`, `GET /clips/{id}/download`; в DTO поле `video_id`.
 - `GET /health`.
