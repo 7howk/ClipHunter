@@ -12,22 +12,22 @@ const root = (state: ReturnType<typeof reducer>) => ({ highlightSelection: state
 
 describe('highlightSelectionSlice', () => {
   it('добавляет и убирает момент из нарезки', () => {
-    let state = reducer(undefined, highlightToggled({ projectId: 'p1', highlightId: 'h1' }));
-    state = reducer(state, highlightToggled({ projectId: 'p1', highlightId: 'h2' }));
-    expect(selectSelectedHighlightIds(root(state), 'p1')).toEqual(['h1', 'h2']);
+    let state = reducer(undefined, highlightToggled({ videoId: 'v1', highlightId: 'h1' }));
+    state = reducer(state, highlightToggled({ videoId: 'v1', highlightId: 'h2' }));
+    expect(selectSelectedHighlightIds(root(state), 'v1')).toEqual(['h1', 'h2']);
 
-    state = reducer(state, highlightToggled({ projectId: 'p1', highlightId: 'h1' }));
-    expect(selectSelectedHighlightIds(root(state), 'p1')).toEqual(['h2']);
+    state = reducer(state, highlightToggled({ videoId: 'v1', highlightId: 'h1' }));
+    expect(selectSelectedHighlightIds(root(state), 'v1')).toEqual(['h2']);
   });
 
   it('держит выбор отдельно для каждого проекта', () => {
-    const state = reducer(undefined, highlightToggled({ projectId: 'p1', highlightId: 'h1' }));
+    const state = reducer(undefined, highlightToggled({ videoId: 'v1', highlightId: 'h1' }));
     expect(selectSelectedHighlightIds(root(state), 'p2')).toEqual([]);
   });
 
   it('сбрасывает выбор проекта', () => {
-    let state = reducer(undefined, highlightToggled({ projectId: 'p1', highlightId: 'h1' }));
-    state = reducer(state, selectionCleared('p1'));
-    expect(selectSelectedHighlightIds(root(state), 'p1')).toEqual([]);
+    let state = reducer(undefined, highlightToggled({ videoId: 'v1', highlightId: 'h1' }));
+    state = reducer(state, selectionCleared('v1'));
+    expect(selectSelectedHighlightIds(root(state), 'v1')).toEqual([]);
   });
 });

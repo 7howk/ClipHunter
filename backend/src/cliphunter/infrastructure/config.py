@@ -32,22 +32,38 @@ class Settings(BaseSettings):
     )
     s3_region: str = Field(default="us-east-1", min_length=1)
     s3_transfer_timeout_seconds: float = Field(default=300, gt=0, allow_inf_nan=False)
-    max_upload_size_mb: int = Field(default=500, ge=1, le=10240)
-    max_video_duration_seconds: float = Field(default=1800, gt=0, allow_inf_nan=False)
+    max_upload_size_mb: int = Field(default=20480, ge=1, le=204800)
+    max_video_duration_seconds: float = Field(default=43200, gt=0, allow_inf_nan=False)
     upload_temp_dir: Path = Path(tempfile.gettempdir()) / "cliphunter-uploads"
     upload_disk_reserve_mb: int = Field(default=64, ge=0)
     max_concurrent_uploads: int = Field(default=2, ge=1, le=32)
-    upload_timeout_seconds: float = Field(default=900, gt=0, allow_inf_nan=False)
+    upload_timeout_seconds: float = Field(default=14400, gt=0, allow_inf_nan=False)
     ffprobe_timeout_seconds: float = Field(default=20, gt=0, allow_inf_nan=False)
     highlight_min_score: int = Field(default=60, ge=0, le=100)
-    processing_timeout_seconds: float = Field(default=1800, gt=0, allow_inf_nan=False)
-    clip_timeout_seconds: float = Field(default=300, gt=0, allow_inf_nan=False)
+    processing_timeout_seconds: float = Field(default=21600, gt=0, allow_inf_nan=False)
+    clip_timeout_seconds: float = Field(default=600, gt=0, allow_inf_nan=False)
+    import_timeout_seconds: float = Field(default=14400, gt=0, allow_inf_nan=False)
+    session_ttl_days: int = Field(default=30, ge=1, le=365)
+    session_cookie_secure: bool = False
+    worker_processing_concurrency: int = Field(default=2, ge=1, le=16)
+    worker_import_concurrency: int = Field(default=2, ge=1, le=16)
+    worker_clip_concurrency: int = Field(default=3, ge=1, le=16)
+    transcription_concurrency: int = Field(default=4, ge=1, le=16)
+    ranking_concurrency: int = Field(default=3, ge=1, le=16)
+    ytdlp_format: str = Field(default="bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", min_length=1)
+    ytdlp_cookies_file: Path | None = None
+    ytdlp_concurrent_fragments: int = Field(default=8, ge=1, le=32)
     groq_api_key: SecretStr | None = None
     groq_stt_model: str = Field(default="whisper-large-v3-turbo", min_length=1)
     groq_llm_model: str = Field(default="openai/gpt-oss-120b", min_length=1)
     groq_timeout_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
 
-    @field_validator("groq_stt_model", "groq_llm_model", mode="before")
+    @field_validator("ytdlp_cookies_file", mode="before")
+    @classmethod
+    def empty_path_is_none(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("groq_stt_model", "groq_llm_model", "ytdlp_format", mode="before")
     @classmethod
     def default_empty_model(cls, value: object, info: ValidationInfo) -> object:
         if isinstance(value, str) and info.field_name is not None:

@@ -10,9 +10,10 @@ from httpx2 import AsyncClient, MockTransport, ReadTimeout, Request, Response
 
 from cliphunter.application.pipeline import AnalyzeVideo, AudioChunk
 from cliphunter.application.processing import AnalysisFailed
-from cliphunter.domain.entities import ProcessingStage, TranscriptSegment, VideoProject
+from cliphunter.domain.entities import ProcessingStage, TranscriptSegment
 from cliphunter.infrastructure.groq import MAX_AUDIO_BYTES, GroqAnalysis
 from cliphunter.infrastructure.media import SAMPLE_RATE, FFmpegAudio
+from tests.fakes import make_video
 
 pytestmark = pytest.mark.anyio
 
@@ -49,16 +50,16 @@ def candidate(**overrides: str | int) -> dict[str, str | int]:
 
 
 class Storage:
-    async def download(self, key: str, path: Path) -> None:
-        assert key == "source"
-        path.write_bytes(b"test video")
+    def sign_internal(self, key: str, *, expires_in: int) -> str:
+        assert key == "source" and expires_in > 0
+        return "https://storage.test/source?signature"
 
 
 class Audio:
     workspace: Path
 
-    async def extract(self, source: Path, audio: Path, duration: float) -> bool:
-        assert source.read_bytes() == b"test video"
+    async def extract(self, source: str, audio: Path, duration: float) -> bool:
+        assert source == "https://storage.test/source?signature"
         assert duration == 600
         self.workspace = audio.parent
         return True
@@ -90,8 +91,8 @@ async def test_pipeline_aligns_chunks_and_resolves_highlight_on_transcript() -> 
         assert all("start_time" not in item for item in transcript)
         return choice([candidate()])
 
-    project = VideoProject(title="Pipeline")
-    project.attach_video(filename="original.mkv", storage_key="source", size=10, duration=600)
+    video = make_video(title="Pipeline")
+    video.attach_video(filename="original.mkv", storage_key="source", size=10, duration=600)
     stages = []
 
     async def stage(value: ProcessingStage) -> None:
@@ -100,7 +101,7 @@ async def test_pipeline_aligns_chunks_and_resolves_highlight_on_transcript() -> 
     audio = Audio()
     async with AsyncClient(base_url=BASE_URL, transport=MockTransport(handle)) as client:
         groq = GroqAnalysis(client, stt_model=STT, llm_model=LLM)
-        result = await AnalyzeVideo(Storage(), audio, groq, groq).execute(project, stage)
+        result = await AnalyzeVideo(Storage(), audio, groq, groq).execute(video, stage)
     assert not audio.workspace.exists()
     assert stages == [ProcessingStage.TRANSCRIBING, ProcessingStage.ANALYZING]
     assert len(requests) == 3
@@ -125,9 +126,9 @@ async def test_pipeline_aligns_chunks_and_resolves_highlight_on_transcript() -> 
     ],
 )
 async def test_rank_rejects_invalid_llm_output(override: dict[str, str | int], error: str) -> None:
-    project = VideoProject(title="Pipeline")
+    video = make_video(title="Pipeline")
     segments = [
-        TranscriptSegment(project_id=project.id, start_time=start, end_time=start + 1, text="Тест")
+        TranscriptSegment(video_id=video.id, start_time=start, end_time=start + 1, text="Тест")
         for start in (0, 2)
     ]
     transport = MockTransport(lambda _: choice([candidate(**override)]))

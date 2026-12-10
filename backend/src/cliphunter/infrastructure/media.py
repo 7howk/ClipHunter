@@ -13,6 +13,24 @@ from cliphunter.infrastructure.io import run_io
 
 SAMPLE_RATE = 16_000
 CHUNK_SECONDS = 300
+# Extra time per second of media for decoding audio from a remote original.
+EXTRACT_SECONDS_PER_MEDIA_SECOND = 0.1
+
+
+def input_options(source: str) -> list[str]:
+    """Let ffmpeg read signed object-storage URLs, resuming after dropped connections."""
+    if source.startswith(("http://", "https://")):
+        return [
+            "-protocol_whitelist",
+            "http,https,tcp,tls,crypto",
+            "-reconnect",
+            "1",
+            "-reconnect_on_network_error",
+            "1",
+            "-reconnect_delay_max",
+            "10",
+        ]
+    return ["-protocol_whitelist", "file,pipe"]
 
 
 async def run_media(
@@ -44,21 +62,20 @@ class FFmpegAudio:
         self.timeout = timeout
         self.chunk_frames = SAMPLE_RATE * chunk_seconds
 
-    async def extract(self, source: Path, audio: Path, duration: float) -> bool:
+    async def extract(self, source: str, audio: Path, duration: float) -> bool:
         stream = await run_media(
             [
                 "ffprobe",
                 "-v",
                 "error",
-                "-protocol_whitelist",
-                "file,pipe",
+                *input_options(source)[:2],
                 "-select_streams",
                 "a:0",
                 "-show_entries",
                 "stream=index",
                 "-of",
                 "csv=p=0",
-                str(source),
+                source,
             ],
             timeout=self.timeout,
             failure_message="Не удалось прочитать аудиодорожку видео.",
@@ -72,10 +89,9 @@ class FFmpegAudio:
                 "-nostdin",
                 "-v",
                 "error",
-                "-protocol_whitelist",
-                "file,pipe",
+                *input_options(source),
                 "-i",
-                str(source),
+                source,
                 "-map",
                 "0:a:0",
                 "-vn",
@@ -91,7 +107,7 @@ class FFmpegAudio:
                 f"{duration:.6f}",
                 str(audio),
             ],
-            timeout=self.timeout,
+            timeout=self.timeout + duration * EXTRACT_SECONDS_PER_MEDIA_SECOND,
             failure_message="Не удалось извлечь звук из видео.",
         )
         return True
@@ -120,19 +136,19 @@ class FFmpegClipRenderer:
     def __init__(self, *, timeout: float) -> None:
         self.timeout = timeout
 
-    async def render(self, source: Path, output: Path, start: float, end: float) -> None:
+    async def render(self, source: str, output: Path, start: float, end: float) -> None:
+        """Seek in the source (HTTP range requests for URLs) and encode only the moment."""
         await run_media(
             [
                 "ffmpeg",
                 "-nostdin",
                 "-v",
                 "error",
-                "-protocol_whitelist",
-                "file,pipe",
+                *input_options(source),
                 "-ss",
                 f"{start:.9f}",
                 "-i",
-                str(source),
+                source,
                 "-t",
                 f"{end - start:.9f}",
                 "-map",

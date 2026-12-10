@@ -2,10 +2,10 @@ import { baseApi, type HighlightDto, type HighlightListDto } from '@/shared/api'
 
 export const highlightApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
-    getProjectHighlights: build.query<HighlightListDto, string>({
-      query: (projectId) => `/projects/${projectId}/highlights`,
-      providesTags: (result, _error, projectId) => [
-        { type: 'Highlight', id: `project-${projectId}` },
+    getVideoHighlights: build.query<HighlightListDto, string>({
+      query: (videoId) => `/videos/${videoId}/highlights`,
+      providesTags: (result, _error, videoId) => [
+        { type: 'Highlight', id: `video-${videoId}` },
         ...(result?.items.map((item) => ({ type: 'Highlight' as const, id: item.id })) ?? []),
       ],
     }),
@@ -17,4 +17,4 @@ export const highlightApi = baseApi.injectEndpoints({
   }),
 });
 
-export const { useGetProjectHighlightsQuery, useGetHighlightQuery } = highlightApi;
+export const { useGetVideoHighlightsQuery, useGetHighlightQuery } = highlightApi;

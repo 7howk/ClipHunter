@@ -25,7 +25,7 @@ export function getErrorMessage(error: FetchBaseQueryError | SerializedError | u
       return 'Сервер ответил некорректно. Повторите попытку через минуту';
     }
     if (isApiErrorBody(error.data)) return error.data.error.message;
-    if (error.status === 404) return 'Не нашли такой проект. Возможно, он был удалён';
+    if (error.status === 404) return 'Не нашли то, что искали. Возможно, это удалили';
     if (error.status === 413) return 'Файл больше допустимого размера';
     return `Сервер вернул ошибку ${String(error.status)}. Повторите попытку`;
   }

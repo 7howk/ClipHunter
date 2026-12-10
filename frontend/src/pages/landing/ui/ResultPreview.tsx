@@ -27,7 +27,7 @@ export function ResultPreview() {
           интересен. Лучшие наверху, а на таймлайне видно, где они лежат в записи.
         </p>
         <p className={styles.note}>Справа пример ответа для трёхчасового стрима.</p>
-        <ButtonLink to={routes.upload} variant="secondary">
+        <ButtonLink to={routes.projects} variant="secondary">
           Попробовать на своей записи
         </ButtonLink>
       </div>

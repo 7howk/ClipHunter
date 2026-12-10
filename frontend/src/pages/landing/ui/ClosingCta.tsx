@@ -14,7 +14,7 @@ export function ClosingCta() {
           Загрузи её, и Бобби найдёт моменты, которые не стыдно выложить. Пока он работает, можно не
           пересматривать стрим самому.
         </p>
-        <ButtonLink to={routes.upload} variant="secondary" className={styles.button}>
+        <ButtonLink to={routes.projects} variant="secondary" className={styles.button}>
           Загрузить видео
         </ButtonLink>
       </div>

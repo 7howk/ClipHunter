@@ -12,21 +12,21 @@ const isClip = (value: unknown): value is RequestedClip =>
 export function loadGeneratedClips(): GeneratedClipsState {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(CLIPS_STORAGE_KEY) ?? '{}');
-    if (typeof stored !== 'object' || stored === null) return { byProject: {} };
-    const byProject = Object.fromEntries(
+    if (typeof stored !== 'object' || stored === null) return { byVideo: {} };
+    const byVideo = Object.fromEntries(
       Object.entries(stored)
         .filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
-        .map(([projectId, list]) => [projectId, list.filter(isClip)]),
+        .map(([videoId, list]) => [videoId, list.filter(isClip)]),
     );
-    return { byProject };
+    return { byVideo };
   } catch {
-    return { byProject: {} };
+    return { byVideo: {} };
   }
 }
 
-export function saveGeneratedClips({ byProject }: GeneratedClipsState): void {
+export function saveGeneratedClips({ byVideo }: GeneratedClipsState): void {
   try {
-    localStorage.setItem(CLIPS_STORAGE_KEY, JSON.stringify(byProject));
+    localStorage.setItem(CLIPS_STORAGE_KEY, JSON.stringify(byVideo));
   } catch {
     // Приватный режим или переполнение: клипы просто не переживут перезагрузку
   }

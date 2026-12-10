@@ -10,27 +10,29 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from httpx2 import AsyncClient, MockTransport, Request, Response
 from pydantic import SecretStr
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from cliphunter.domain.entities import Highlight
 from cliphunter.infrastructure.config import Settings
+from cliphunter.infrastructure.database.models import UserModel
 from cliphunter.infrastructure.database.uow import SqlAlchemyUnitOfWork
 from cliphunter.infrastructure.storage import S3ObjectStorage, create_storage
 from cliphunter.worker import run as run_worker
 
 
-async def seed_highlight(sessions: async_sessionmaker, project_id: UUID) -> UUID:
+async def seed_highlight(sessions: async_sessionmaker, video_id: UUID) -> UUID:
     async with SqlAlchemyUnitOfWork(sessions) as uow:
-        project = await uow.projects.get(project_id, for_update=True)
-        assert project is not None
-        project.start_processing()
-        project.complete_processing(has_highlights=True)
+        video = await uow.videos.get(video_id, for_update=True)
+        assert video is not None
+        video.start_processing()
+        video.complete_processing(has_highlights=True)
         highlight = Highlight(
-            project_id=project_id,
+            video_id=video_id,
             start_time=0.5,
             end_time=2.0,
             score=94,
@@ -39,7 +41,7 @@ async def seed_highlight(sessions: async_sessionmaker, project_id: UUID) -> UUID
             description="Синтетическая реплика",
             reason="Проверка очереди",
         )
-        await uow.projects.save(project)
+        await uow.videos.save(video)
         await uow.highlights.add_many([highlight])
         await uow.commit()
     return highlight.id
@@ -105,17 +107,17 @@ async def smoke_worker(settings: Settings, *, use_mock: bool) -> AsyncIterator[N
             await task
 
 
-async def analyze_video(client: AsyncClient, project_path: str) -> UUID:
-    queued = await client.post(project_path + "/process")
+async def analyze_video(client: AsyncClient, video_path: str) -> UUID:
+    queued = await client.post(video_path + "/process")
     assert queued.status_code == 202 and queued.json()["status"] == "processing"
     async with asyncio.timeout(15):
         while True:
-            state = (await client.get(project_path + "/status")).json()
+            state = (await client.get(video_path + "/status")).json()
             if state["status"] != "processing":
                 break
             await asyncio.sleep(0.2)
     assert state["status"] == "completed", state
-    response = await client.get(project_path + "/highlights")
+    response = await client.get(video_path + "/highlights")
     assert response.status_code == 200
     items = response.json()["items"]
     assert len(items) == 1
@@ -165,10 +167,10 @@ async def check_download(
     assert {stream["codec_name"] for stream in probe["streams"]} == {"h264", "aac"}
 
 
-async def verify_cleanup(storage: S3ObjectStorage, project_id: UUID) -> None:
+async def verify_cleanup(storage: S3ObjectStorage, video_id: UUID) -> None:
     async with asyncio.timeout(15):
         while storage.client.list_objects_v2(
-            Bucket=storage.bucket, Prefix=f"projects/{project_id}/"
+            Bucket=storage.bucket, Prefix=f"videos/{video_id}/"
         ).get("KeyCount", 0):
             await asyncio.sleep(0.2)
 
@@ -189,10 +191,17 @@ async def main(*, use_mock: bool) -> None:
             smoke_worker(settings, use_mock=use_mock),
             AsyncClient(base_url=base_url, timeout=30) as api,
         ):
-            response = await api.post("/api/v1/projects", json={"title": "Clip smoke"})
+            assert (await api.get("/api/v1/projects")).status_code == 401
+            credentials = {"username": f"smoke_{uuid4().hex[:20]}", "password": "smoke-password"}
+            registered = await api.post("/api/v1/auth/register", json=credentials)
+            assert registered.status_code == 201, registered.text
+            project = await api.post("/api/v1/projects", json={"title": "Clip smoke"})
+            assert project.status_code == 201
+            project_path = f"/api/v1/projects/{project.json()['id']}"
+            response = await api.post(project_path + "/videos", json={"title": "Clip smoke"})
             assert response.status_code == 201
-            project_id = UUID(response.json()["id"])
-            project_path = f"/api/v1/projects/{project_id}"
+            video_id = UUID(response.json()["id"])
+            video_path = f"/api/v1/videos/{video_id}"
             try:
                 with tempfile.TemporaryDirectory() as name:
                     directory = Path(name)
@@ -222,16 +231,16 @@ async def main(*, use_mock: bool) -> None:
                         timeout=20,
                     )
                     uploaded = await api.post(
-                        project_path + "/upload",
+                        video_path + "/upload",
                         params={"filename": source.name},
                         headers={"Content-Type": "video/webm"},
                         content=source.read_bytes(),
                     )
                     assert uploaded.status_code == 200 and uploaded.json()["status"] == "uploaded"
                     highlight_id = (
-                        await analyze_video(api, project_path)
+                        await analyze_video(api, video_path)
                         if use_mock
-                        else await seed_highlight(sessions, project_id)
+                        else await seed_highlight(sessions, video_id)
                     )
                     generate = f"/api/v1/highlights/{highlight_id}/generate"
                     requested = await api.post(generate)
@@ -248,12 +257,17 @@ async def main(*, use_mock: bool) -> None:
                             await asyncio.sleep(0.2)
                     await check_download(api, clip_id, directory, settings)
                     assert (await api.post(generate)).json() == state
-                    assert (await api.delete(project_path)).status_code == 204
-                    assert (await api.get(project_path)).status_code == 404
+                    assert (await api.delete(video_path)).status_code == 204
+                    assert (await api.get(video_path)).status_code == 404
                     assert (await api.get(clip_path)).status_code == 404
-                    await verify_cleanup(storage, project_id)
+                    await verify_cleanup(storage, video_id)
             finally:
+                await api.delete(video_path)
                 await api.delete(project_path)
+                async with engine.begin() as connection:
+                    await connection.execute(
+                        delete(UserModel).where(UserModel.id == UUID(registered.json()["id"]))
+                    )
         if use_mock:
             print("OK: nginx API proxy, real upload and audio, mocked Groq and persisted highlight")
         print("OK: clip worker, WebM to MP4, duplicate generate, signed GET, file cleanup")

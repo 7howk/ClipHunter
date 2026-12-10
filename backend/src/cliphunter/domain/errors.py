@@ -35,3 +35,11 @@ class InsufficientStorage(AppError):
 
 class UploadTimedOut(AppError):
     code = "upload_timed_out"
+
+
+class Unauthorized(AppError):
+    code = "unauthorized"
+
+
+class InvalidCredentials(AppError):
+    code = "invalid_credentials"

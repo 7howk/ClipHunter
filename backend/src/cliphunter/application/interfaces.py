@@ -11,16 +11,28 @@ from cliphunter.domain.repositories import (
     ClipQueue,
     ClipRepository,
     HighlightRepository,
-    ProcessingQueue,
     ProjectRepository,
+    SessionRepository,
     StorageCleanupRepository,
     TranscriptRepository,
+    UserRepository,
+    VideoQueue,
+    VideoRepository,
 )
 
 
 class UnitOfWork(Protocol):
     @property
+    def users(self) -> UserRepository: ...
+
+    @property
+    def sessions(self) -> SessionRepository: ...
+
+    @property
     def projects(self) -> ProjectRepository: ...
+
+    @property
+    def videos(self) -> VideoRepository: ...
 
     @property
     def transcripts(self) -> TranscriptRepository: ...
@@ -38,7 +50,10 @@ class UnitOfWork(Protocol):
     def storage_cleanup(self) -> StorageCleanupRepository: ...
 
     @property
-    def processing_queue(self) -> ProcessingQueue: ...
+    def processing_queue(self) -> VideoQueue: ...
+
+    @property
+    def import_queue(self) -> VideoQueue: ...
 
     async def __aenter__(self) -> Self: ...
 
@@ -77,6 +92,14 @@ class ObjectStorage(Protocol):
 
     async def delete(self, key: str) -> None: ...
 
-    async def download(self, key: str, path: Path) -> None: ...
-
     def sign_download(self, key: str, filename: str, *, expires_in: int) -> str: ...
+
+    def sign_internal(self, key: str, *, expires_in: int) -> str:
+        """A short-lived URL that workers' media tools can read with range requests."""
+        ...
+
+
+class PasswordHasher(Protocol):
+    def hash(self, password: str) -> str: ...
+
+    def verify(self, password: str, encoded: str) -> bool: ...

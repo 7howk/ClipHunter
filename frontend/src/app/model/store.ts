@@ -1,7 +1,7 @@
 import { combineSlices, configureStore } from '@reduxjs/toolkit';
 import { setupListeners } from '@reduxjs/toolkit/query';
 
-import { localPreviewSlice } from '@/entities/project';
+import { localPreviewSlice } from '@/entities/video';
 import {
   CLIPS_STORAGE_KEY,
   clipsRestored,

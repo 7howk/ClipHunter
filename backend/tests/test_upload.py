@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cliphunter.application.upload import UploadInput, UploadVideo
-from cliphunter.domain.entities import VideoProject
 from cliphunter.domain.errors import (
     Conflict,
     InsufficientStorage,
@@ -21,7 +20,8 @@ from cliphunter.domain.errors import (
 from cliphunter.infrastructure.config import Settings
 from cliphunter.infrastructure.uploads import FFprobeVideoInspector, TemporaryUploadBuffer
 from cliphunter.main import create_app
-from tests.fakes import MemoryUnitOfWork
+from cliphunter.presentation.http.dependencies import SESSION_COOKIE
+from tests.fakes import OWNER, TEST_TOKEN, MemoryUnitOfWork, make_video, signed_in_db
 
 
 async def chunks(*values: bytes) -> AsyncIterator[bytes]:
@@ -45,34 +45,35 @@ class MemoryStorage:
 
 @pytest.mark.anyio
 async def test_stream_upload_commits_metadata_and_cleans_temp(tmp_path: Path) -> None:
-    project = VideoProject(title="Upload")
-    store = {project.id: project}
+    video = make_video(title="Upload")
+    store = {video.id: video}
     storage = MemoryStorage()
     buffer = TemporaryUploadBuffer(tmp_path, max_bytes=20, reserve_bytes=0)
     inspector = AsyncMock()
     inspector.inspect.return_value = 2.5
     use_case = UploadVideo(MemoryUnitOfWork(store), buffer, inspector, storage)
     result = await use_case.execute(
-        project.id,
+        OWNER,
+        video.id,
         UploadInput(filename="стрим.MP4", content_type="video/mp4"),
         chunks(b"abc", b"def"),
     )
     assert result.status == "uploaded" and result.file_size == 6 and result.duration == 2.5
     assert result.original_filename == "стрим.MP4"
     assert list(storage.objects.values()) == [b"abcdef"]
-    assert str(project.id) in next(iter(storage.objects))
+    assert str(video.id) in next(iter(storage.objects))
     assert not list(tmp_path.iterdir())
     with pytest.raises(Conflict):
         await use_case.execute(
-            project.id, UploadInput(filename="a.mp4", content_type="video/mp4"), chunks(b"abc")
+            OWNER, video.id, UploadInput(filename="a.mp4", content_type="video/mp4"), chunks(b"abc")
         )
     assert len(storage.objects) == 1
 
 
 @pytest.mark.anyio
 async def test_storage_failure_rolls_back_and_removes_partial_object(tmp_path: Path) -> None:
-    project = VideoProject(title="Upload")
-    store = {project.id: project}
+    video = make_video(title="Upload")
+    store = {video.id: video}
     storage = MemoryStorage()
     storage.fail = True
     inspector = AsyncMock()
@@ -82,9 +83,9 @@ async def test_storage_failure_rolls_back_and_removes_partial_object(tmp_path: P
     )
     with pytest.raises(ServiceUnavailable):
         await use_case.execute(
-            project.id, UploadInput(filename="a.mp4", content_type="video/mp4"), chunks(b"abc")
+            OWNER, video.id, UploadInput(filename="a.mp4", content_type="video/mp4"), chunks(b"abc")
         )
-    assert store[project.id].status == "created"
+    assert store[video.id].status == "created"
     assert not storage.objects and not list(tmp_path.iterdir())
 
 
@@ -93,8 +94,8 @@ async def test_storage_failure_rolls_back_and_removes_partial_object(tmp_path: P
 async def test_commit_failure_is_reconciled_before_object_deletion(
     tmp_path: Path, committed: bool
 ) -> None:
-    project = VideoProject(title="Commit failure")
-    store = {project.id: project}
+    video = make_video(title="Commit failure")
+    store = {video.id: video}
 
     class FailingCommit(MemoryUnitOfWork):
         async def commit(self) -> None:
@@ -110,12 +111,12 @@ async def test_commit_failure_is_reconciled_before_object_deletion(
     )
     data = UploadInput(filename="a.mp4", content_type="video/mp4")
     if committed:
-        result = await use_case.execute(project.id, data, chunks(b"abc"))
+        result = await use_case.execute(OWNER, video.id, data, chunks(b"abc"))
         assert result.status == "uploaded" and len(storage.objects) == 1
     else:
         with pytest.raises(RuntimeError):
-            await use_case.execute(project.id, data, chunks(b"abc"))
-        assert store[project.id].status == "created" and not storage.objects
+            await use_case.execute(OWNER, video.id, data, chunks(b"abc"))
+        assert store[video.id].status == "created" and not storage.objects
     assert not list(tmp_path.iterdir())
 
 
@@ -171,8 +172,8 @@ async def test_upload_deadline_rolls_back(tmp_path: Path) -> None:
         yield b"abc"
         await asyncio.sleep(1)
 
-    project = VideoProject(title="Timeout")
-    store = {project.id: project}
+    video = make_video(title="Timeout")
+    store = {video.id: video}
     use_case = UploadVideo(
         MemoryUnitOfWork(store),
         TemporaryUploadBuffer(tmp_path, 10, 0),
@@ -182,9 +183,9 @@ async def test_upload_deadline_rolls_back(tmp_path: Path) -> None:
     )
     with pytest.raises(UploadTimedOut):
         await use_case.execute(
-            project.id, UploadInput(filename="a.mp4", content_type="video/mp4"), slow()
+            OWNER, video.id, UploadInput(filename="a.mp4", content_type="video/mp4"), slow()
         )
-    assert store[project.id].status == "created" and not list(tmp_path.iterdir())
+    assert store[video.id].status == "created" and not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(
@@ -262,19 +263,23 @@ async def test_ffprobe_timeout_kills_child_process(
 
 
 def test_upload_http_contract_and_errors(tmp_path: Path) -> None:
-    project = VideoProject(title="HTTP upload")
-    store = {project.id: project}
+    video = make_video(title="HTTP upload")
+    store = {video.id: video}
+    db = signed_in_db()
     inspector = AsyncMock()
     inspector.inspect.return_value = 2
     app = create_app(
         Settings(_env_file=None, database_url=None),
-        lambda: MemoryUnitOfWork(store),
+        lambda: MemoryUnitOfWork(store, db),
         storage=MemoryStorage(),
         upload_buffer=TemporaryUploadBuffer(tmp_path, 10, 0),
         video_inspector=inspector,
     )
-    url = f"/api/v1/projects/{project.id}/upload?filename=a.mp4"
+    url = f"/api/v1/videos/{video.id}/upload?filename=a.mp4"
     with TestClient(app) as client:
+        anonymous = client.post(url, content=b"abc", headers={"content-type": "video/mp4"})
+        assert anonymous.status_code == 401
+        client.cookies.set(SESSION_COOKIE, TEST_TOKEN)
         assert (
             client.post(url, content=b"bad", headers={"content-type": "text/plain"}).status_code
             == 415
@@ -287,7 +292,7 @@ def test_upload_http_contract_and_errors(tmp_path: Path) -> None:
         )
         assert (
             client.post(
-                f"/api/v1/projects/{uuid4()}/upload?filename=a.mp4",
+                f"/api/v1/videos/{uuid4()}/upload?filename=a.mp4",
                 content=b"abc",
                 headers={"content-type": "video/mp4"},
             ).status_code
@@ -299,8 +304,8 @@ def test_upload_http_contract_and_errors(tmp_path: Path) -> None:
             client.post(url, content=b"abc", headers={"content-type": "video/mp4"}).status_code
             == 409
         )
-        operation = client.get("/openapi.json").json()["paths"][
-            "/api/v1/projects/{project_id}/upload"
-        ]["post"]
+        operation = client.get("/openapi.json").json()["paths"]["/api/v1/videos/{video_id}/upload"][
+            "post"
+        ]
         assert operation["requestBody"]["content"]["video/mp4"]["schema"]["format"] == "binary"
     assert not list(tmp_path.iterdir())

@@ -10,7 +10,7 @@ import styles from './Hero.module.css';
 export function Hero() {
   return (
     <section className={styles.hero} aria-labelledby="hero-title">
-      <SiteHeader variant="inset" showUpload={false} />
+      <SiteHeader variant="inset" />
 
       <div className={styles.copy}>
         <h1 id="hero-title" className={styles.headline}>
@@ -26,7 +26,7 @@ export function Hero() {
             лучшие для Shorts, TikTok или клипов.
           </p>
           <div className={styles.actions}>
-            <ButtonLink to={routes.upload}>Загрузить видео</ButtonLink>
+            <ButtonLink to={routes.projects}>Загрузить видео</ButtonLink>
             <Link to={{ hash: landingAnchors.how }} className={styles.secondary}>
               Как это работает
               <ChevronRight aria-hidden="true" />

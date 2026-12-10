@@ -63,30 +63,44 @@ curl --fail http://localhost:8000/api/v1/health
 Опубликованные порты доступны только с локального компьютера. Метод проверки
 API подтверждает работу процесса приложения; готовность PostgreSQL и MinIO
 проверяется отдельно в Compose. API сохраняет проекты и метаданные в PostgreSQL, а оригиналы видео —
-в MinIO. Объекты остаются закрытыми; ссылки на скачивание клипов появятся позже.
+в MinIO. Объекты остаются закрытыми; клипы скачиваются по временным подписанным ссылкам.
 
-## Загрузка видео
+## Работа через API
 
-Создайте проект:
+Проще всего работать через веб-клиент на http://localhost:8080: зарегистрируйтесь,
+создайте проект и добавьте видео файлом или ссылкой. Через API то же самое
+выглядит так (cookie сессии сохраняется в `jar.txt`):
 
 ```sh
-curl --fail http://localhost:8000/api/v1/projects \
-  -H 'Content-Type: application/json' \
-  --data '{"title":"Мой стрим"}'
+API=http://localhost:8000/api/v1
+curl --fail -c jar.txt $API/auth/register -H 'Content-Type: application/json' \
+  --data '{"username":"streamer","password":"password123"}'
+curl --fail -b jar.txt $API/projects -H 'Content-Type: application/json' \
+  --data '{"title":"Мои стримы"}'
 ```
 
-Подставьте полученный `id` в адрес загрузки и укажите существующий видеофайл:
+Видео по ссылке (YouTube, Twitch, VK Видео, Rutube, Kick и другие) скачивает worker
+и сам запускает анализ:
 
 ```sh
-curl --fail -X POST 'http://localhost:8000/api/v1/projects/<id>/upload?filename=stream.mp4' \
-  -H 'Content-Type: video/mp4' \
-  --data-binary @stream.mp4
+curl --fail -b jar.txt $API/projects/<project_id>/videos/import \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://www.twitch.tv/videos/<id>"}'
+```
+
+Файл загружается в два шага: создать видео, затем отправить тело файла.
+
+```sh
+curl --fail -b jar.txt $API/projects/<project_id>/videos \
+  -H 'Content-Type: application/json' --data '{"title":"Стрим"}'
+curl --fail -b jar.txt -X POST "$API/videos/<video_id>/upload?filename=stream.mp4" \
+  -H 'Content-Type: video/mp4' --data-binary @stream.mp4
+curl --fail -b jar.txt -X POST $API/videos/<video_id>/process
 ```
 
 Тело запроса содержит само видео; `multipart/form-data` не используется.
-По умолчанию допускаются видео до 500 МиБ и 1800 секунд. После загрузки статус
-проекта меняется с `created` на `uploaded`. Повторная загрузка в этот проект
-возвращает 409. Форматы, ошибки и настройки описаны в документации backend.
+По умолчанию допускаются видео до 20 ГиБ и 12 часов. Каждый пользователь видит
+только свои проекты. Форматы, ошибки и настройки описаны в документации backend.
 
 Остановка с сохранением данных:
 

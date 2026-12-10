@@ -14,7 +14,7 @@ import {
 import styles from './RequestedClipsList.module.css';
 
 interface RequestedClipsListProps {
-  projectId: string;
+  videoId: string;
   highlights: readonly HighlightDto[];
 }
 
@@ -24,12 +24,12 @@ const slug = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-|-$/g, '');
 
-export function RequestedClipsList({ projectId, highlights }: RequestedClipsListProps) {
+export function RequestedClipsList({ videoId, highlights }: RequestedClipsListProps) {
   const dispatch = useDispatch();
   const [generateClip] = useGenerateClipMutation();
   const [error, setError] = useState<string | null>(null);
   const clips = useSelector((state: GeneratedClipsRootState) =>
-    selectRequestedClips(state, projectId),
+    selectRequestedClips(state, videoId),
   );
   // Запомненный клип мог остаться от прежней обработки: таких моментов уже нет
   const rows = clips.flatMap(({ clipId, highlightId }) => {
@@ -42,7 +42,7 @@ export function RequestedClipsList({ projectId, highlights }: RequestedClipsList
     setError(null);
     try {
       const clip = await generateClip(highlightId).unwrap();
-      dispatch(clipRequested({ projectId, clipId: clip.id, highlightId }));
+      dispatch(clipRequested({ videoId, clipId: clip.id, highlightId }));
     } catch (caught) {
       setError(getErrorMessage(caught as Parameters<typeof getErrorMessage>[0]));
     }

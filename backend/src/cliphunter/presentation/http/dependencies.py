@@ -4,9 +4,13 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
+from cliphunter.application.auth import AuthenticateUser
+from cliphunter.application.dto import UserOutput
 from cliphunter.application.interfaces import ObjectStorage, UnitOfWork
 from cliphunter.application.upload import UploadVideo
 from cliphunter.domain.errors import ServiceUnavailable
+
+SESSION_COOKIE = "cliphunter_session"
 
 
 def get_uow(request: Request) -> UnitOfWork:
@@ -18,6 +22,13 @@ def get_uow(request: Request) -> UnitOfWork:
 
 
 Transaction = Annotated[UnitOfWork, Depends(get_uow)]
+
+
+async def get_current_user(request: Request) -> UserOutput:
+    return await AuthenticateUser(get_uow(request)).execute(request.cookies.get(SESSION_COOKIE))
+
+
+CurrentUser = Annotated[UserOutput, Depends(get_current_user)]
 
 
 def get_highlight_min_score(request: Request) -> int:

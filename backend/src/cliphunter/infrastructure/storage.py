@@ -22,6 +22,12 @@ from cliphunter.infrastructure.io import run_io
 if TYPE_CHECKING:
     from mypy_boto3_s3.client import S3Client
 
+# Long streams are many gigabytes: allow time in proportion to size on top of the base
+# timeout, and move parts in parallel. 64 MiB parts keep 20 GiB well under 10 000 parts.
+MIN_TRANSFER_BYTES_PER_SECOND = 2 * 1024 * 1024
+PART_BYTES = 64 * 1024 * 1024
+TRANSFER_THREADS = 8
+
 
 class S3ObjectStorage:
     def __init__(
@@ -43,7 +49,9 @@ class S3ObjectStorage:
         fields = {"ContentType": content_type}
         if filename is not None:
             fields["ContentDisposition"] = f'attachment; filename="{filename}"'
+        size = path.stat().st_size if path.is_file() else 0
         await self._transfer(
+            size,
             lambda config, callback: self.client.upload_file(
                 str(path),
                 self.bucket,
@@ -55,21 +63,17 @@ class S3ObjectStorage:
             "Не удалось сохранить видео в хранилище",
         )
 
-    async def download(self, key: str, path: Path) -> None:
-        await self._transfer(
-            lambda config, callback: self.client.download_file(
-                self.bucket, key, str(path), Callback=callback, Config=config
-            ),
-            "Не удалось получить видео из хранилища",
-        )
-
     async def _transfer(
-        self, operation: Callable[[TransferConfig, Callable[[int], None]], None], message: str
+        self,
+        size: int,
+        operation: Callable[[TransferConfig, Callable[[int], None]], None],
+        message: str,
     ) -> None:
         cancelled = Event()
 
         def transfer() -> None:
-            deadline = time.monotonic() + self.transfer_timeout
+            allowed = self.transfer_timeout + size / MIN_TRANSFER_BYTES_PER_SECOND
+            deadline = time.monotonic() + allowed
 
             def progress(bytes_transferred: int) -> None:
                 if cancelled.is_set() or time.monotonic() > deadline:
@@ -77,10 +81,10 @@ class S3ObjectStorage:
 
             operation(
                 TransferConfig(
-                    multipart_threshold=8 * 1024 * 1024,
-                    multipart_chunksize=8 * 1024 * 1024,
-                    max_concurrency=1,
-                    use_threads=False,
+                    multipart_threshold=PART_BYTES,
+                    multipart_chunksize=PART_BYTES,
+                    max_concurrency=TRANSFER_THREADS,
+                    use_threads=True,
                 ),
                 progress,
             )
@@ -109,6 +113,14 @@ class S3ObjectStorage:
             )
         except (BotoCoreError, ClientError):
             raise ServiceUnavailable("Не удалось подготовить ссылку для скачивания") from None
+
+    def sign_internal(self, key: str, *, expires_in: int) -> str:
+        try:
+            return self.client.generate_presigned_url(
+                "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=expires_in
+            )
+        except (BotoCoreError, ClientError):
+            raise ServiceUnavailable("Не удалось подготовить ссылку на исходное видео") from None
 
     async def ensure_bucket(self) -> None:
         """Explicit local bootstrap; never called by API startup or for production R2."""
@@ -163,6 +175,7 @@ def create_s3_client(settings: Settings, endpoint: str) -> S3Client:
             s3={"addressing_style": "path"},
             retries={"mode": "standard", "total_max_attempts": 3},
             connect_timeout=5,
+            max_pool_connections=TRANSFER_THREADS * 2,
             read_timeout=60,
             request_checksum_calculation="when_required",
             response_checksum_validation="when_required",

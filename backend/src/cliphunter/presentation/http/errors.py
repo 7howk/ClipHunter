@@ -13,9 +13,11 @@ from cliphunter.domain.errors import (
     AppError,
     Conflict,
     InsufficientStorage,
+    InvalidCredentials,
     InvalidInput,
     NotFound,
     ServiceUnavailable,
+    Unauthorized,
     UnsupportedMedia,
     UploadTimedOut,
     UploadTooLarge,
@@ -48,6 +50,8 @@ def register_error_handlers(app: FastAPI) -> None:
             UnsupportedMedia: 415,
             InsufficientStorage: 507,
             UploadTimedOut: 408,
+            Unauthorized: 401,
+            InvalidCredentials: 401,
         }
         return error_response(statuses.get(type(exc), 500), exc.code, str(exc))
 

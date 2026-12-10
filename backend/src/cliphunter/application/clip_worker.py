@@ -17,8 +17,11 @@ from cliphunter.domain.repositories import ClipClaim
 logger = logging.getLogger(__name__)
 
 
+SOURCE_URL_TTL_SECONDS = 3600
+
+
 class ClipRenderer(Protocol):
-    async def render(self, source: Path, output: Path, start: float, end: float) -> None: ...
+    async def render(self, source: str, output: Path, start: float, end: float) -> None: ...
 
 
 class ClipGenerationWorker:
@@ -51,7 +54,7 @@ class ClipGenerationWorker:
                 output = path / "clip.mp4"
                 async with asyncio.timeout(self.timeout):
                     await run_with_lease(
-                        self._render(claim, self.storage, path / "source", output),
+                        self._render(claim, self.storage, output),
                         partial(self._renew, claim),
                     )
                     await self._publish(claim, self.storage, output)
@@ -68,15 +71,14 @@ class ClipGenerationWorker:
             await uow.commit()
         return renewed
 
-    async def _render(
-        self, claim: ClipClaim, storage: ObjectStorage, source: Path, output: Path
-    ) -> None:
+    async def _render(self, claim: ClipClaim, storage: ObjectStorage, output: Path) -> None:
         async with self.uow_factory() as uow:
-            project = await uow.projects.get(claim.clip.project_id)
+            video = await uow.videos.get(claim.clip.video_id)
             highlight = await uow.highlights.get(claim.clip.highlight_id)
-        if project is None or highlight is None or project.storage_key is None:
+        if video is None or highlight is None or video.storage_key is None:
             raise AnalysisFailed("Исходное видео или хайлайт недоступны")
-        await storage.download(project.storage_key, source)
+        # Read only the needed range of a possibly huge original instead of downloading it.
+        source = storage.sign_internal(video.storage_key, expires_in=SOURCE_URL_TTL_SECONDS)
         await self.renderer.render(source, output, highlight.start_time, highlight.end_time)
 
     async def _publish(self, claim: ClipClaim, storage: ObjectStorage, output: Path) -> None:

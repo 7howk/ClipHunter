@@ -3,7 +3,7 @@ import type { HighlightDto } from '@/shared/api';
 /** Пример ответа API для трёхчасового стрима. Только для иллюстрации на лендинге. */
 export const SAMPLE_FILE = { name: 'stream-2026-11-08.mkv', duration: 11_560 };
 
-const base = { project_id: 'sample' } as const;
+const base = { video_id: 'sample' } as const;
 
 export const SAMPLE_HIGHLIGHTS: HighlightDto[] = [
   {

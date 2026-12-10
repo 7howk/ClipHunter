@@ -4,39 +4,75 @@
  * Поля в snake_case — так их отдаёт FastAPI/Pydantic.
  */
 
-/** ProjectStatus из domain/entities.py. */
-export type ProjectStatus =
-  'created' | 'uploaded' | 'processing' | 'completed' | 'no_highlights' | 'failed';
+export interface UserDto {
+  id: string;
+  username: string;
+  created_at: string;
+}
 
-/** ProcessingStage: этап внутри статуса processing. Пока задача в очереди, его нет. */
-export type ProcessingStage = 'extracting_audio' | 'transcribing' | 'analyzing';
+/** Тело register и login. */
+export interface CredentialsDto {
+  username: string;
+  password: string;
+}
 
-/** ProjectOutput. */
-export interface VideoProjectDto {
+/** Проект — папка пользователя, в которой лежит много видео. */
+export interface ProjectDto {
   id: string;
   title: string;
-  original_filename: string | null;
-  file_size: number | null;
-  duration: number | null;
-  status: ProjectStatus;
+  video_count: number;
   created_at: string;
   updated_at: string;
 }
 
-/** ProjectPage. */
 export interface ProjectPageDto {
-  items: VideoProjectDto[];
+  items: ProjectDto[];
   total: number;
   limit: number;
   offset: number;
 }
 
-/** ProjectStatusOutput: пустые stage и error backend не присылает. */
-export interface ProjectStatusDto {
+/** VideoStatus: importing и import_failed относятся к импорту по ссылке. */
+export type VideoStatus =
+  | 'created'
+  | 'importing'
+  | 'import_failed'
+  | 'uploaded'
+  | 'processing'
+  | 'completed'
+  | 'no_highlights'
+  | 'failed';
+
+/** Этап внутри importing (downloading) и processing. Пока задача в очереди, его нет. */
+export type VideoStage = 'downloading' | 'extracting_audio' | 'transcribing' | 'analyzing';
+
+export interface VideoDto {
   id: string;
-  status: ProjectStatus;
+  project_id: string;
+  title: string;
+  /** Ссылка, если видео импортировано, иначе null. */
+  source_url: string | null;
+  original_filename: string | null;
+  file_size: number | null;
+  duration: number | null;
+  status: VideoStatus;
+  created_at: string;
   updated_at: string;
-  stage?: ProcessingStage;
+}
+
+export interface VideoPageDto {
+  items: VideoDto[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** VideoStatusDto: пустые stage и error backend не присылает. */
+export interface VideoStatusDto {
+  id: string;
+  status: VideoStatus;
+  updated_at: string;
+  stage?: VideoStage;
   error?: string;
 }
 
@@ -46,7 +82,7 @@ export type HighlightCategory =
 
 export interface HighlightDto {
   id: string;
-  project_id: string;
+  video_id: string;
   start_time: number;
   end_time: number;
   score: number;
@@ -66,7 +102,7 @@ export type ClipStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
 export interface GeneratedClipDto {
   id: string;
-  project_id: string;
+  video_id: string;
   highlight_id: string;
   status: ClipStatus;
   created_at: string;

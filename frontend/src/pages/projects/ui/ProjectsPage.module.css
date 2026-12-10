@@ -1,0 +1,158 @@
+.page {
+  display: grid;
+  gap: var(--space-6);
+  width: min(100% - var(--gutter) * 2, var(--max));
+  margin: 0 auto;
+  padding: var(--space-12) 0 0;
+}
+
+.head {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.lead {
+  max-width: 60ch;
+  color: var(--ink-2);
+}
+
+.muted {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.createField {
+  display: grid;
+  flex: 1 1 280px;
+  gap: var(--space-2);
+  max-width: 480px;
+}
+
+.createError {
+  flex-basis: 100%;
+}
+
+.label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.input {
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.input::placeholder {
+  color: var(--ink-3);
+}
+
+.input:hover {
+  border-color: var(--ink-3);
+}
+
+.input:focus-visible {
+  border-color: var(--ink);
+  outline-offset: 2px;
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--hair);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.link {
+  display: grid;
+  flex: 1 1 280px;
+  min-width: 0;
+  gap: var(--space-1);
+  text-decoration: none;
+}
+
+.link:hover .name {
+  text-decoration: underline;
+}
+
+.name {
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.meta {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.rename {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rename .input {
+  flex: 1 1 240px;
+  max-width: 480px;
+}
+
+.rowError {
+  flex-basis: 100%;
+}
+
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-12) var(--space-8);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-xl);
+  background: var(--sheet);
+}
+
+.emptyIcon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.5;
+}
+
+.emptyTitle {
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

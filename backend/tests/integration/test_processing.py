@@ -1,4 +1,4 @@
-"""Project processing against a migrated disposable PostgreSQL database."""
+"""Video processing against a migrated disposable PostgreSQL database."""
 
 import asyncio
 import os
@@ -10,36 +10,37 @@ import pytest
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
-from cliphunter.application.highlights import GetHighlight, ListProjectHighlights
+from cliphunter.application.highlights import GetHighlight, ListVideoHighlights
 from cliphunter.application.leases import MAX_ATTEMPTS
 from cliphunter.application.processing import (
     ProcessingResult,
-    ProjectProcessingWorker,
     StageReporter,
-    StartProjectProcessing,
+    StartVideoProcessing,
+    VideoProcessingWorker,
 )
-from cliphunter.application.projects import GetVideoProjectStatus
+from cliphunter.application.videos import GetVideoStatus
 from cliphunter.domain.entities import (
     GeneratedClip,
     Highlight,
     ProcessingStage,
     TranscriptSegment,
-    VideoProject,
+    Video,
 )
 from cliphunter.domain.errors import Conflict, NotFound
 from cliphunter.infrastructure.database.models import (
     StorageDeletionModel,
     TranscriptSegmentModel,
-    VideoProjectModel,
+    VideoModel,
 )
 from cliphunter.infrastructure.database.uow import SqlAlchemyUnitOfWork
+from tests.integration.accounts import OWNER_ID, PROJECT, add_owner, remove_owner
 
 pytestmark = [pytest.mark.anyio, pytest.mark.integration]
 
 
 @pytest.fixture
 async def database() -> AsyncIterator[
-    tuple[AsyncEngine, Callable[[], SqlAlchemyUnitOfWork], VideoProject]
+    tuple[AsyncEngine, Callable[[], SqlAlchemyUnitOfWork], Video]
 ]:
     url = os.getenv("TEST_DATABASE_URL")
     if not url:
@@ -50,35 +51,34 @@ async def database() -> AsyncIterator[
     def new_uow() -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(sessions)
 
-    project = VideoProject(title="Processing integration")
-    project.attach_video(
-        filename="demo.mp4", storage_key=f"test/{project.id}", size=10, duration=40
-    )
+    video = Video(project_id=PROJECT.id, title="Processing integration")
+    video.attach_video(filename="demo.mp4", storage_key=f"test/{video.id}", size=10, duration=40)
     try:
         async with new_uow() as uow:
-            await uow.projects.add(project)
+            await add_owner(uow)
+            await uow.videos.add(video)
             await uow.commit()
-        yield engine, new_uow, project
+        yield engine, new_uow, video
     finally:
         async with engine.begin() as connection:
-            await connection.execute(
-                delete(VideoProjectModel).where(VideoProjectModel.id == project.id)
-            )
+            await connection.execute(delete(VideoModel).where(VideoModel.id == video.id))
+        await remove_owner(engine)
+        async with engine.begin() as connection:
             await connection.execute(
                 delete(StorageDeletionModel).where(
-                    StorageDeletionModel.storage_key.startswith(f"projects/{project.id}/")
+                    StorageDeletionModel.storage_key.startswith(f"videos/{video.id}/")
                 )
             )
         await engine.dispose()
 
 
-Database = tuple[AsyncEngine, Callable[[], SqlAlchemyUnitOfWork], VideoProject]
+Database = tuple[AsyncEngine, Callable[[], SqlAlchemyUnitOfWork], Video]
 
 
-def sample_highlights(project: VideoProject) -> list[Highlight]:
+def sample_highlights(video: Video) -> list[Highlight]:
     return [
         Highlight(
-            project_id=project.id,
+            video_id=video.id,
             start_time=1,
             end_time=2,
             score=score,
@@ -95,14 +95,14 @@ def sample_highlights(project: VideoProject) -> list[Highlight]:
 async def test_retry_clears_results_and_publishes_filtered_highlights(
     database: Database, min_score: int, expected_scores: list[int]
 ) -> None:
-    engine, new_uow, project = database
-    stale_highlight = sample_highlights(project)[0]
-    stale_clip = GeneratedClip(project_id=project.id, highlight_id=stale_highlight.id)
-    stale_segment = TranscriptSegment(project_id=project.id, start_time=0, end_time=1, text="Old")
-    project.start_processing()
-    project.fail_processing("Старая ошибка")
+    engine, new_uow, video = database
+    stale_highlight = sample_highlights(video)[0]
+    stale_clip = GeneratedClip(video_id=video.id, highlight_id=stale_highlight.id)
+    stale_segment = TranscriptSegment(video_id=video.id, start_time=0, end_time=1, text="Old")
+    video.start_processing()
+    video.fail_processing("Старая ошибка")
     async with new_uow() as uow:
-        await uow.projects.save(project)
+        await uow.videos.save(video)
         await uow.transcripts.add_many([stale_segment])
         await uow.highlights.add_many([stale_highlight])
         await uow.clips.add(stale_clip)
@@ -110,13 +110,15 @@ async def test_retry_clears_results_and_publishes_filtered_highlights(
     async with new_uow() as uow:
         assert await uow.clips.get(stale_clip.id) == stale_clip
 
-    assert (await StartProjectProcessing(new_uow()).execute(project.id)).status == "processing"
-    status = await GetVideoProjectStatus(new_uow()).execute(project.id)
+    assert (
+        await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
+    ).status == "processing"
+    status = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
     assert status.error is None and status.stage is None
     with pytest.raises(Conflict):
-        await StartProjectProcessing(new_uow()).execute(project.id)
+        await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
     with pytest.raises(NotFound):
-        await GetHighlight(new_uow()).execute(stale_highlight.id)
+        await GetHighlight(new_uow()).execute(OWNER_ID, stale_highlight.id)
     async with engine.connect() as connection:
         assert (
             await connection.scalar(
@@ -126,49 +128,49 @@ async def test_retry_clears_results_and_publishes_filtered_highlights(
             )
             is None
         )
-    assert (await ListProjectHighlights(new_uow(), min_score).execute(project.id)).items == []
+    assert (await ListVideoHighlights(new_uow(), min_score).execute(OWNER_ID, video.id)).items == []
 
-    async def analyze(claimed: VideoProject, report_stage: StageReporter) -> ProcessingResult:
-        status = await GetVideoProjectStatus(new_uow()).execute(claimed.id)
+    async def analyze(claimed: Video, report_stage: StageReporter) -> ProcessingResult:
+        status = await GetVideoStatus(new_uow()).execute(OWNER_ID, claimed.id)
         assert status.status == "processing" and status.stage == "extracting_audio"
         await report_stage(ProcessingStage.TRANSCRIBING)
-        status = await GetVideoProjectStatus(new_uow()).execute(claimed.id)
+        status = await GetVideoStatus(new_uow()).execute(OWNER_ID, claimed.id)
         assert status.stage == "transcribing"
         await report_stage(ProcessingStage.ANALYZING)
-        status = await GetVideoProjectStatus(new_uow()).execute(claimed.id)
+        status = await GetVideoStatus(new_uow()).execute(OWNER_ID, claimed.id)
         assert status.status == "processing" and status.stage == "analyzing"
         return ProcessingResult(highlights=sample_highlights(claimed))
 
-    worker = ProjectProcessingWorker(new_uow, analyze, min_score=min_score, timeout=10)
+    worker = VideoProcessingWorker(new_uow, analyze, min_score=min_score, timeout=10)
     assert await worker.run_once()
-    status = await GetVideoProjectStatus(new_uow()).execute(project.id)
+    status = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
     assert status.status == ("completed" if expected_scores else "no_highlights")
     assert status.stage is None and status.error is None
-    highlights = await ListProjectHighlights(new_uow(), min_score).execute(project.id)
+    highlights = await ListVideoHighlights(new_uow(), min_score).execute(OWNER_ID, video.id)
     assert highlights.min_score == min_score
     assert [item.score for item in highlights.items] == expected_scores
     for item in highlights.items:
-        assert item == await GetHighlight(new_uow()).execute(item.id)
+        assert item == await GetHighlight(new_uow()).execute(OWNER_ID, item.id)
     with pytest.raises(Conflict):
-        await StartProjectProcessing(new_uow()).execute(project.id)
+        await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
 
 
-async def expire_project_lease(engine: AsyncEngine, project_id: UUID, **values: int) -> None:
+async def expire_video_lease(engine: AsyncEngine, video_id: UUID, **values: int) -> None:
     async with engine.begin() as connection:
         await connection.execute(
-            update(VideoProjectModel)
-            .where(VideoProjectModel.id == project_id)
+            update(VideoModel)
+            .where(VideoModel.id == video_id)
             .values(processing_lease_until=func.now(), **values)
         )
 
 
 async def test_worker_claim_is_exclusive_and_recovers_after_expiry(database: Database) -> None:
-    engine, new_uow, project = database
-    await StartProjectProcessing(new_uow()).execute(project.id)
+    engine, new_uow, video = database
+    await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
     lease = timedelta(seconds=30)
     async with new_uow() as first:
         claim = await first.processing_queue.claim(lease)
-        assert claim is not None and claim.project.id == project.id and claim.attempt == 1
+        assert claim is not None and claim.video.id == video.id and claim.attempt == 1
         async with new_uow() as second:
             assert await asyncio.wait_for(second.processing_queue.claim(lease), timeout=2) is None
         await first.commit()
@@ -177,24 +179,24 @@ async def test_worker_claim_is_exclusive_and_recovers_after_expiry(database: Dat
         assert await uow.processing_queue.renew(claim, lease)
         await uow.commit()
 
-    await expire_project_lease(engine, project.id)
+    await expire_video_lease(engine, video.id)
     async with new_uow() as uow:
         reclaimed = await uow.processing_queue.claim(lease)
         assert reclaimed is not None and reclaimed.attempt == 2 and reclaimed.token != claim.token
         await uow.commit()
     async with new_uow() as uow:
-        assert await uow.processing_queue.lock_claimed_project(claim) is None
+        assert await uow.processing_queue.lock_claimed_video(claim) is None
         assert not await uow.processing_queue.renew(claim, lease)
-        assert await uow.processing_queue.lock_claimed_project(reclaimed) is not None
+        assert await uow.processing_queue.lock_claimed_video(reclaimed) is not None
 
-    await expire_project_lease(engine, project.id, processing_attempts=MAX_ATTEMPTS)
+    await expire_video_lease(engine, video.id, processing_attempts=MAX_ATTEMPTS)
 
-    async def unexpected_analysis(_: VideoProject, __: StageReporter) -> ProcessingResult:
-        pytest.fail("A project with no attempts left must not be analyzed")
+    async def unexpected_analysis(_: Video, __: StageReporter) -> ProcessingResult:
+        pytest.fail("A video with no attempts left must not be analyzed")
 
-    worker = ProjectProcessingWorker(new_uow, unexpected_analysis, min_score=60, timeout=10)
+    worker = VideoProcessingWorker(new_uow, unexpected_analysis, min_score=60, timeout=10)
     assert await worker.run_once()
-    state = await GetVideoProjectStatus(new_uow()).execute(project.id)
+    state = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
     assert state.status == "failed" and state.error == (
         "Обработка прерывалась несколько раз. Запустите её снова."
     )
@@ -203,17 +205,17 @@ async def test_worker_claim_is_exclusive_and_recovers_after_expiry(database: Dat
 
 @pytest.mark.parametrize("timed_out", [False, True])
 async def test_worker_saves_safe_errors(database: Database, timed_out: bool) -> None:
-    _, new_uow, project = database
-    await StartProjectProcessing(new_uow()).execute(project.id)
+    _, new_uow, video = database
+    await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
 
-    async def broken_analysis(_: VideoProject, __: StageReporter) -> ProcessingResult:
+    async def broken_analysis(_: Video, __: StageReporter) -> ProcessingResult:
         if timed_out:
             await asyncio.sleep(60)
         raise RuntimeError("Leaked internal error /var/private/debug.txt")
 
-    worker = ProjectProcessingWorker(new_uow, broken_analysis, min_score=60, timeout=0.1)
+    worker = VideoProcessingWorker(new_uow, broken_analysis, min_score=60, timeout=0.1)
     assert await worker.run_once()
-    state = await GetVideoProjectStatus(new_uow()).execute(project.id)
+    state = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
     expected = (
         "Обработка заняла слишком много времени. Попробуйте снова."
         if timed_out
