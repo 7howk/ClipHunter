@@ -1,0 +1,46 @@
+# Поверх docker-compose.yml на сервере, где внешний Traefik уже держит 80/443 и выпускает
+# TLS-сертификаты. Порты не публикуются; Traefik находит web и MinIO по меткам в сети
+# traefik-public. Подписанные ссылки на клипы ведут на тот же домен: путь /<бакет>/
+# Traefik отправляет в MinIO, заголовок Host сохраняется, поэтому подпись сходится.
+services:
+  api:
+    ports: !reset []
+    environment:
+      APP_ENV: production
+      S3_PUBLIC_ENDPOINT_URL: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      SESSION_COOKIE_SECURE: "true"
+
+  worker:
+    environment:
+      APP_ENV: production
+
+  postgres:
+    ports: !reset []
+
+  minio:
+    ports: !reset []
+    networks: [default, proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-public
+      - traefik.http.routers.cliphunter-files.rule=Host(`${APP_DOMAIN}`) && PathPrefix(`/${S3_BUCKET:-cliphunter}/`)
+      - traefik.http.routers.cliphunter-files.entrypoints=websecure
+      - traefik.http.routers.cliphunter-files.priority=100
+      - traefik.http.routers.cliphunter-files.service=cliphunter-files
+      - traefik.http.services.cliphunter-files.loadbalancer.server.port=9000
+
+  web:
+    ports: !reset []
+    networks: [default, proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-public
+      - traefik.http.routers.cliphunter.rule=Host(`${APP_DOMAIN}`)
+      - traefik.http.routers.cliphunter.entrypoints=websecure
+      - traefik.http.routers.cliphunter.service=cliphunter
+      - traefik.http.services.cliphunter.loadbalancer.server.port=80
+
+networks:
+  proxy:
+    external: true
+    name: traefik-public
