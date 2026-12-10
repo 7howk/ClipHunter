@@ -2,6 +2,8 @@
 
 import ipaddress
 import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -10,13 +12,14 @@ from cliphunter.application.dto import (
     ImportVideoInput,
     VideoOutput,
     VideoPage,
+    VideoSource,
     VideoStatusOutput,
 )
-from cliphunter.application.interfaces import UnitOfWork
+from cliphunter.application.interfaces import ObjectStorage, UnitOfWork
 from cliphunter.application.projects import require_project
 from cliphunter.application.storage_cleanup import clip_storage_keys
 from cliphunter.domain.entities import Video
-from cliphunter.domain.errors import InvalidInput, NotFound
+from cliphunter.domain.errors import Conflict, InvalidInput, NotFound, ServiceUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -143,3 +146,37 @@ class ListVideos:
             limit=limit,
             offset=offset,
         )
+
+
+SOURCE_VIEW_TTL_SECONDS = 6 * 3600
+# Types browsers accept in <video>. Matroska is served as WebM, its subset: Chrome and
+# Firefox then play the usual VP9/AV1 + Opus downloads; other codecs fail visibly.
+VIEW_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".mkv": "video/webm",
+    ".webm": "video/webm",
+}
+
+
+class GetVideoSource:
+    """A temporary link to the original, so the player can check any moment."""
+
+    def __init__(self, uow: UnitOfWork, storage: ObjectStorage | None) -> None:
+        self.uow = uow
+        self.storage = storage
+
+    async def execute(self, owner_id: UUID, video_id: UUID) -> VideoSource:
+        async with self.uow:
+            video = await require_video(self.uow, video_id, owner_id)
+        if video.storage_key is None:
+            raise Conflict("Видео ещё не загружено")
+        if self.storage is None:
+            raise ServiceUnavailable("Объектное хранилище не настроено")
+        content_type = VIEW_TYPES.get(PurePosixPath(video.storage_key).suffix.lower(), "video/mp4")
+        url = self.storage.sign_view(
+            video.storage_key, content_type, expires_in=SOURCE_VIEW_TTL_SECONDS
+        )
+        expires_at = datetime.now(UTC) + timedelta(seconds=SOURCE_VIEW_TTL_SECONDS)
+        return VideoSource(url=url, expires_at=expires_at, content_type=content_type)

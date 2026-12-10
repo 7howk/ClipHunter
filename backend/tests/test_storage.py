@@ -116,3 +116,23 @@ async def test_cancellation_waits_for_sdk_before_temp_file_can_be_removed(tmp_pa
     with pytest.raises(asyncio.CancelledError):
         await task
     assert finished.is_set()
+
+
+def test_view_signature_plays_inline_with_content_type() -> None:
+    settings = Settings(
+        _env_file=None,
+        s3_endpoint_url="http://minio:9000",
+        s3_public_endpoint_url="https://clips.example.test",
+        s3_access_key="test-access-key",
+        s3_secret_key="test-secret-key",
+    )
+    adapter = create_storage(settings)
+    assert adapter is not None
+    try:
+        signed = urlsplit(adapter.sign_view("videos/a.mkv", "video/webm", expires_in=600))
+        assert signed.netloc == "clips.example.test"
+        query = parse_qs(signed.query)
+        assert query["response-content-type"] == ["video/webm"]
+        assert query["response-content-disposition"] == ["inline"]
+    finally:
+        adapter.close()

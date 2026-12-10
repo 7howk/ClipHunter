@@ -94,6 +94,10 @@ class ObjectStorage(Protocol):
 
     def sign_download(self, key: str, filename: str, *, expires_in: int) -> str: ...
 
+    def sign_view(self, key: str, content_type: str, *, expires_in: int) -> str:
+        """A browser URL that plays the object inline in a <video> element."""
+        ...
+
     def sign_internal(self, key: str, *, expires_in: int) -> str:
         """A short-lived URL that workers' media tools can read with range requests."""
         ...

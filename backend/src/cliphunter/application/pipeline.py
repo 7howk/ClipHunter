@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from cliphunter.application.interfaces import ObjectStorage
-from cliphunter.application.processing import AnalysisFailed, ProcessingResult, StageReporter
+from cliphunter.application.processing import AnalysisFailed, ProcessingHooks, ProcessingResult
 from cliphunter.domain.entities import Highlight, ProcessingStage, TranscriptSegment, Video
 from cliphunter.domain.errors import ServiceUnavailable
 
@@ -64,9 +64,23 @@ class AnalyzeVideo:
         self.ranker = ranker
         self.concurrency = concurrency
 
-    async def execute(self, video: Video, report_stage: StageReporter) -> ProcessingResult:
+    async def execute(self, video: Video, hooks: ProcessingHooks) -> ProcessingResult:
         if video.storage_key is None or video.duration is None:
             raise AnalysisFailed("Исходное видео не найдено. Загрузите его снова.")
+        segments = await hooks.load_transcript()
+        if not segments:
+            segments = await self._speech_to_text(video, hooks)
+            if not segments:
+                return ProcessingResult()
+            # Saved before ranking: if ranking hits a quota, a retry skips transcription.
+            await hooks.save_transcript(segments)
+        await hooks.report_stage(ProcessingStage.ANALYZING)
+        return ProcessingResult(highlights=await self.ranker.rank(segments))
+
+    async def _speech_to_text(
+        self, video: Video, hooks: ProcessingHooks
+    ) -> list[TranscriptSegment]:
+        assert video.storage_key is not None and video.duration is not None
         with TemporaryDirectory(prefix="cliphunter-processing-") as name:
             directory = Path(name)
             audio = directory / "audio.wav"
@@ -79,15 +93,11 @@ class AnalyzeVideo:
                     "Не удалось получить исходное видео. Попробуйте снова."
                 ) from None
             if not await self.audio.extract(source, audio, video.duration):
-                return ProcessingResult()
-            await report_stage(ProcessingStage.TRANSCRIBING)
+                return []
+            await hooks.report_stage(ProcessingStage.TRANSCRIBING)
             segments = await self._transcribe(video, audio, directory)
-            audio.unlink(missing_ok=True)
-            segments.sort(key=lambda segment: (segment.start_time, segment.end_time))
-            if not segments:
-                return ProcessingResult()
-            await report_stage(ProcessingStage.ANALYZING)
-            return ProcessingResult(segments=segments, highlights=await self.ranker.rank(segments))
+        segments.sort(key=lambda segment: (segment.start_time, segment.end_time))
+        return segments
 
     async def _transcribe(
         self, video: Video, audio: Path, directory: Path

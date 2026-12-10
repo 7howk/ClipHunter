@@ -37,3 +37,19 @@ def test_empty_optional_values_fall_back_to_defaults(monkeypatch: pytest.MonkeyP
     assert settings.ytdlp_cookies_file is None
     assert settings.max_upload_size_mb == 20480
     assert settings.max_video_duration_seconds == 43200
+
+
+@pytest.mark.parametrize("url", ["http://api.example.com/v1", "https://user:pass@example.com/v1"])
+def test_ranking_provider_must_be_https_without_credentials(url: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_base_url=url)
+
+
+def test_ranking_provider_url_is_normalised() -> None:
+    settings = Settings(_env_file=None, llm_base_url="https://api.example.com/v1", llm_api_key="k")
+    assert settings.llm_base_url == "https://api.example.com/v1/"
+
+
+def test_ranking_provider_requires_its_own_key() -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_base_url="https://api.example.com/v1")

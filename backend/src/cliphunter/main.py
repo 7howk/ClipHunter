@@ -24,6 +24,7 @@ from cliphunter.presentation.http.errors import ErrorResponse, register_error_ha
 from cliphunter.presentation.http.health import router
 from cliphunter.presentation.http.highlights import router as highlights_router
 from cliphunter.presentation.http.projects import router as projects_router
+from cliphunter.presentation.http.settings import router as settings_router
 from cliphunter.presentation.http.videos import router as videos_router
 
 
@@ -86,6 +87,7 @@ def create_app(
     app.include_router(router, prefix="/api/v1")
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(projects_router, prefix="/api/v1")
+    app.include_router(settings_router, prefix="/api/v1")
     app.include_router(videos_router, prefix="/api/v1")
     app.include_router(highlights_router, prefix="/api/v1")
     app.include_router(clips_router, prefix="/api/v1")

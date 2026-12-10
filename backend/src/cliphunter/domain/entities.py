@@ -10,6 +10,13 @@ from uuid import UUID, uuid4
 from cliphunter.domain.errors import Conflict, InvalidInput
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+DEFAULT_MIN_SCORE = 60
+
+
+def validate_min_score(value: int) -> int:
+    if not 0 <= value <= 100:
+        raise InvalidInput("Порог интересности должен быть от 0 до 100")
+    return value
 
 
 def validate_title(title: str) -> str:
@@ -24,6 +31,7 @@ class User:
     username: str
     password_hash: str
     id: UUID = field(default_factory=uuid4)
+    min_score: int = DEFAULT_MIN_SCORE
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self) -> None:
@@ -31,6 +39,15 @@ class User:
             raise InvalidInput("Имя пользователя: от 3 до 32 латинских букв, цифр и символов _ . -")
         if not self.password_hash:
             raise InvalidInput("Не задан пароль")
+        validate_min_score(self.min_score)
+
+    def update_settings(self, *, min_score: int) -> None:
+        self.min_score = validate_min_score(min_score)
+
+    def change_password(self, password_hash: str) -> None:
+        if not password_hash:
+            raise InvalidInput("Не задан пароль")
+        self.password_hash = password_hash
 
 
 @dataclass(kw_only=True)

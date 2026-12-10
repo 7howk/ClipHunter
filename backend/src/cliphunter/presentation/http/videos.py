@@ -5,15 +5,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from cliphunter.application.dto import HighlightList, VideoOutput, VideoStatusOutput
+from cliphunter.application.dto import HighlightList, VideoOutput, VideoSource, VideoStatusOutput
 from cliphunter.application.highlights import ListVideoHighlights
+from cliphunter.application.interfaces import ObjectStorage
 from cliphunter.application.processing import StartVideoProcessing
 from cliphunter.application.upload import UploadInput, UploadVideo
-from cliphunter.application.videos import DeleteVideo, GetVideo, GetVideoStatus
+from cliphunter.application.videos import DeleteVideo, GetVideo, GetVideoSource, GetVideoStatus
 from cliphunter.presentation.http.dependencies import (
     CurrentUser,
     Transaction,
-    get_highlight_min_score,
+    get_storage,
     get_upload_video,
 )
 
@@ -55,15 +56,18 @@ async def start_processing(video_id: UUID, user: CurrentUser, uow: Transaction) 
 
 
 @router.get(
-    "/{video_id}/highlights", response_model=HighlightList, summary="Получить хайлайты видео"
+    "/{video_id}/highlights",
+    response_model=HighlightList,
+    summary="Получить хайлайты видео",
+    description="Без min_score применяется порог из настроек пользователя.",
 )
 async def list_video_highlights(
     video_id: UUID,
     user: CurrentUser,
     uow: Transaction,
-    min_score: Annotated[int, Depends(get_highlight_min_score)],
+    min_score: Annotated[int | None, Query(ge=0, le=100)] = None,
 ) -> HighlightList:
-    return await ListVideoHighlights(uow, min_score).execute(user.id, video_id)
+    return await ListVideoHighlights(uow).execute(user.id, video_id, min_score=min_score)
 
 
 @router.post(
@@ -105,3 +109,18 @@ async def upload_video(
         expected_size=content_length,
     )
     return await use_case.execute(user.id, video_id, data, request.stream())
+
+
+@router.get(
+    "/{video_id}/source",
+    response_model=VideoSource,
+    summary="Ссылка на исходник для плеера",
+    description="Подписанная ссылка на 6 часов с поддержкой перемотки. Без файла — 409.",
+)
+async def get_video_source(
+    video_id: UUID,
+    user: CurrentUser,
+    uow: Transaction,
+    storage: Annotated[ObjectStorage | None, Depends(get_storage)],
+) -> VideoSource:
+    return await GetVideoSource(uow, storage).execute(user.id, video_id)

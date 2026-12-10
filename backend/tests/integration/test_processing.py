@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from cliphunter.application.highlights import GetHighlight, ListVideoHighlights
 from cliphunter.application.leases import MAX_ATTEMPTS
 from cliphunter.application.processing import (
+    ProcessingHooks,
     ProcessingResult,
-    StageReporter,
     StartVideoProcessing,
     VideoProcessingWorker,
 )
@@ -119,6 +119,7 @@ async def test_retry_clears_results_and_publishes_filtered_highlights(
         await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
     with pytest.raises(NotFound):
         await GetHighlight(new_uow()).execute(OWNER_ID, stale_highlight.id)
+    # The transcript survives a retry so speech quota is not spent twice.
     async with engine.connect() as connection:
         assert (
             await connection.scalar(
@@ -126,11 +127,15 @@ async def test_retry_clears_results_and_publishes_filtered_highlights(
                     TranscriptSegmentModel.id == stale_segment.id
                 )
             )
-            is None
+            == stale_segment.id
         )
-    assert (await ListVideoHighlights(new_uow(), min_score).execute(OWNER_ID, video.id)).items == []
+    assert (
+        await ListVideoHighlights(new_uow()).execute(OWNER_ID, video.id, min_score=min_score)
+    ).items == []
 
-    async def analyze(claimed: Video, report_stage: StageReporter) -> ProcessingResult:
+    async def analyze(claimed: Video, hooks: ProcessingHooks) -> ProcessingResult:
+        report_stage = hooks.report_stage
+        assert [segment.id for segment in await hooks.load_transcript()] == [stale_segment.id]
         status = await GetVideoStatus(new_uow()).execute(OWNER_ID, claimed.id)
         assert status.status == "processing" and status.stage == "extracting_audio"
         await report_stage(ProcessingStage.TRANSCRIBING)
@@ -141,12 +146,15 @@ async def test_retry_clears_results_and_publishes_filtered_highlights(
         assert status.status == "processing" and status.stage == "analyzing"
         return ProcessingResult(highlights=sample_highlights(claimed))
 
-    worker = VideoProcessingWorker(new_uow, analyze, min_score=min_score, timeout=10)
+    worker = VideoProcessingWorker(new_uow, analyze, timeout=10)
     assert await worker.run_once()
     status = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
-    assert status.status == ("completed" if expected_scores else "no_highlights")
+    # Every moment is stored; the threshold only filters the list.
+    assert status.status == "completed"
     assert status.stage is None and status.error is None
-    highlights = await ListVideoHighlights(new_uow(), min_score).execute(OWNER_ID, video.id)
+    highlights = await ListVideoHighlights(new_uow()).execute(
+        OWNER_ID, video.id, min_score=min_score
+    )
     assert highlights.min_score == min_score
     assert [item.score for item in highlights.items] == expected_scores
     for item in highlights.items:
@@ -191,10 +199,10 @@ async def test_worker_claim_is_exclusive_and_recovers_after_expiry(database: Dat
 
     await expire_video_lease(engine, video.id, processing_attempts=MAX_ATTEMPTS)
 
-    async def unexpected_analysis(_: Video, __: StageReporter) -> ProcessingResult:
+    async def unexpected_analysis(_: Video, __: ProcessingHooks) -> ProcessingResult:
         pytest.fail("A video with no attempts left must not be analyzed")
 
-    worker = VideoProcessingWorker(new_uow, unexpected_analysis, min_score=60, timeout=10)
+    worker = VideoProcessingWorker(new_uow, unexpected_analysis, timeout=10)
     assert await worker.run_once()
     state = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
     assert state.status == "failed" and state.error == (
@@ -208,12 +216,12 @@ async def test_worker_saves_safe_errors(database: Database, timed_out: bool) -> 
     _, new_uow, video = database
     await StartVideoProcessing(new_uow()).execute(OWNER_ID, video.id)
 
-    async def broken_analysis(_: Video, __: StageReporter) -> ProcessingResult:
+    async def broken_analysis(_: Video, __: ProcessingHooks) -> ProcessingResult:
         if timed_out:
             await asyncio.sleep(60)
         raise RuntimeError("Leaked internal error /var/private/debug.txt")
 
-    worker = VideoProcessingWorker(new_uow, broken_analysis, min_score=60, timeout=0.1)
+    worker = VideoProcessingWorker(new_uow, broken_analysis, timeout=0.1)
     assert await worker.run_once()
     state = await GetVideoStatus(new_uow()).execute(OWNER_ID, video.id)
     expected = (

@@ -5,7 +5,9 @@ import type {
   HighlightDto,
   ProjectDto,
   UserDto,
+  UserSettingsDto,
   VideoDto,
+  VideoSourceDto,
   VideoStage,
   VideoStatusDto,
 } from '../contracts';
@@ -21,6 +23,7 @@ interface MockProject extends Omit<ProjectDto, 'video_count'> {
 
 interface MockVideo extends VideoDto {
   objectUrl: string | null;
+  contentType: string;
   importStartedAt: number | null;
   processStartedAt: number | null;
   error: string | null;
@@ -35,7 +38,7 @@ interface MockClip extends GeneratedClipDto {
   requestedAt: number;
 }
 
-const MIN_SCORE = 60;
+const DEFAULT_MIN_SCORE = 60;
 /** Короче этого видео имитация считает «пустым» — чтобы было видно честное пустое состояние. */
 const MIN_DURATION_FOR_HIGHLIGHTS = 30;
 
@@ -105,6 +108,8 @@ const projects = new Map<string, MockProject>();
 const videos = new Map<string, MockVideo>();
 const highlights = new Map<string, HighlightDto>();
 const clips = new Map<string, MockClip>();
+/** Настройки по id пользователя. */
+const settings = new Map<string, UserSettingsDto>();
 /** Сессия живёт в памяти вкладки, как cookie, которую в имитации никто не ставит. */
 let session: UserDto | null = null;
 
@@ -123,6 +128,7 @@ function seeded(seed: number) {
 function toVideoDto(video: MockVideo): VideoDto {
   const {
     objectUrl: _url,
+    contentType: _type,
     importStartedAt: _imp,
     processStartedAt: _started,
     error: _e,
@@ -202,11 +208,12 @@ function generateHighlights(video: MockVideo) {
       video_id: video.id,
       start_time: Math.round(start * 10) / 10,
       end_time: Math.round((start + length) * 10) / 10,
-      score: Math.round(52 + random() * 44),
+      // Оценки от 30 до 96: часть моментов ниже порога по умолчанию, чтобы порог было видно
+      score: Math.round(30 + random() * 66),
       ...sample,
     };
-    // Как в backend: ниже порога HIGHLIGHT_MIN_SCORE момент в список не попадает
-    if (item.score >= MIN_SCORE) highlights.set(item.id, item);
+    // Как в backend: хранятся все моменты, порог применяется при выдаче
+    highlights.set(item.id, item);
   }
 }
 
@@ -247,6 +254,7 @@ function createVideoRecord(
     created_at: now(),
     updated_at: now(),
     objectUrl: null,
+    contentType: 'video/mp4',
     importStartedAt: null,
     processStartedAt: null,
     error: null,
@@ -262,8 +270,6 @@ const touch = (projectId: string) => {
 };
 
 export const mockDb = {
-  minScore: MIN_SCORE,
-
   // Аккаунты
   register(username: string, password: string): UserDto | 'conflict' {
     const key = username.toLowerCase();
@@ -281,6 +287,29 @@ export const mockDb = {
     users.set(key, user);
     session = toUserDto(user);
     return session;
+  },
+
+  /** Смена пароля: неверный текущий пароль — false. Сессия остаётся. */
+  changePassword(current: string, next: string): boolean {
+    const user = session
+      ? [...users.values()].find((candidate) => candidate.id === session?.id)
+      : undefined;
+    if (!user || user.password !== current) return false;
+    user.password = next;
+    return true;
+  },
+
+  // Настройки
+  getSettings(): UserSettingsDto | undefined {
+    if (!session) return undefined;
+    return { ...(settings.get(session.id) ?? { min_score: DEFAULT_MIN_SCORE }) };
+  },
+
+  updateSettings(minScore: number): UserSettingsDto | undefined {
+    if (!session) return undefined;
+    const next = { min_score: minScore };
+    settings.set(session.id, next);
+    return { ...next };
   },
 
   logout() {
@@ -395,9 +424,22 @@ export const mockDb = {
     video.file_size = file.size;
     video.duration = meta.duration;
     video.objectUrl = URL.createObjectURL(file);
+    video.contentType = file.type || 'video/mp4';
     video.status = 'uploaded';
     video.updated_at = now();
     return toVideoDto(video);
+  },
+
+  /** Исходник для превью: в демо есть только локально загруженный файл. */
+  getVideoSource(videoId: string): VideoSourceDto | null | undefined {
+    const video = ownVideo(videoId);
+    if (!video) return undefined;
+    if (!video.objectUrl) return null;
+    return {
+      url: video.objectUrl,
+      expires_at: new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString(),
+      content_type: video.contentType,
+    };
   },
 
   startProcessing(videoId: string): VideoDto | 'conflict' | undefined {
@@ -419,9 +461,9 @@ export const mockDb = {
   },
 
   // Хайлайты и клипы
-  listHighlights(videoId: string): HighlightDto[] {
+  listHighlights(videoId: string, minScore: number): HighlightDto[] {
     return [...highlights.values()]
-      .filter((item) => item.video_id === videoId)
+      .filter((item) => item.video_id === videoId && item.score >= minScore)
       .sort((a, b) => b.score - a.score);
   },
 

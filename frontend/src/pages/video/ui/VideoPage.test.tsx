@@ -1,5 +1,5 @@
 import { combineSlices, configureStore } from '@reduxjs/toolkit';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -154,6 +154,65 @@ describe('VideoPage с настоящим API', () => {
     expect(store.getState().generatedClips.byVideo[ID]).toEqual([
       { clipId: 'c2', highlightId: 'h1' },
     ]);
+  });
+
+  it('перезапрашивает моменты с новым порогом и сохраняет его только по кнопке', async () => {
+    const queries: string[] = [];
+    let patched: unknown = null;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const url = new URL(request.url);
+      const path = url.pathname.replace('/api/v1', '');
+      if (path === `/videos/${ID}`) return json({ ...video, status: 'completed' });
+      if (path === `/videos/${ID}/status`) {
+        return json({ id: ID, status: 'completed', updated_at: video.updated_at });
+      }
+      if (path === '/settings' && request.method === 'GET') return json({ min_score: 60 });
+      if (path === '/settings' && request.method === 'PATCH') {
+        patched = await request.json();
+        return json(patched);
+      }
+      if (path === `/videos/${ID}/highlights`) {
+        const min = url.searchParams.get('min_score');
+        queries.push(min ?? 'default');
+        const applied = min === null ? 60 : Number(min);
+        return json({
+          items: [highlight, { ...highlight, id: 'h2', score: 45 }].filter(
+            (item) => item.score >= applied,
+          ),
+          min_score: applied,
+        });
+      }
+      return json({ error: { code: 'not_found', message: 'Не найдено' } }, 404);
+    });
+    renderPage();
+
+    const field = await screen.findByRole('spinbutton', { name: 'Порог интересности' });
+    expect(field).toHaveValue(60);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    const makeDefault = screen.getByRole('button', { name: 'Сделать порогом по умолчанию' });
+    expect(makeDefault).toBeDisabled();
+
+    fireEvent.change(field, { target: { value: '40' } });
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+    expect(queries).toContain('40');
+    expect(patched).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Сделать порогом по умолчанию' }));
+    await waitFor(() => expect(patched).toEqual({ min_score: 40 }));
+  });
+
+  it('объясняет пустой список, если все моменты ниже порога', async () => {
+    stubBackend({
+      ...withStatus('completed'),
+      'GET /settings': () => json({ min_score: 80 }),
+      [`GET /videos/${ID}/highlights`]: () => json({ items: [], min_score: 80 }),
+    });
+    renderPage();
+
+    expect(await screen.findByText(/Все найденные моменты ниже порога 80/)).toHaveTextContent(
+      'Понизьте порог, чтобы их увидеть',
+    );
+    expect(screen.getByRole('spinbutton', { name: 'Порог интересности' })).toBeInTheDocument();
   });
 
   it('удаляет видео только после подтверждения и возвращает в проект', async () => {

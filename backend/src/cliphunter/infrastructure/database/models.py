@@ -38,11 +38,13 @@ class UserModel(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("username ~ '^[A-Za-z0-9_.-]{3,32}$'", name="username"),
+        CheckConstraint("min_score BETWEEN 0 AND 100", name="min_score"),
         Index("uq_users_username_lower", text("lower(username)"), unique=True),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     username: Mapped[str] = mapped_column(String(32))
     password_hash: Mapped[str] = mapped_column(String(255))
+    min_score: Mapped[int] = mapped_column(Integer, server_default="60")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

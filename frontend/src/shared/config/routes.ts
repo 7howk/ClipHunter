@@ -5,6 +5,7 @@ export const routes = {
   /** Устаревший адрес загрузки: перенаправляет в кабинет. */
   legacyUpload: '/upload',
   projects: '/projects',
+  settings: '/settings',
   project: (id: string) => `/projects/${encodeURIComponent(id)}`,
   projectPattern: '/projects/:projectId',
   video: (id: string) => `/videos/${encodeURIComponent(id)}`,

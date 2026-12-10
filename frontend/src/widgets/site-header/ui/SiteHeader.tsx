@@ -46,6 +46,9 @@ export function SiteHeader({ variant = 'page' }: SiteHeaderProps) {
             <Link to={routes.projects} className={styles.link}>
               Мои проекты
             </Link>
+            <Link to={routes.settings} className={styles.link}>
+              Настройки
+            </Link>
             <LogoutButton />
           </>
         )}

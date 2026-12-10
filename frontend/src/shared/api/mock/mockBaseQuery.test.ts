@@ -1,7 +1,15 @@
 import type { BaseQueryApi } from '@reduxjs/toolkit/query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { HighlightListDto, ProjectDto, UserDto, VideoDto, VideoStatusDto } from '../contracts';
+import type {
+  HighlightListDto,
+  ProjectDto,
+  UserDto,
+  UserSettingsDto,
+  VideoDto,
+  VideoSourceDto,
+  VideoStatusDto,
+} from '../contracts';
 
 import { mockBaseQuery } from './mockBaseQuery';
 
@@ -198,6 +206,146 @@ describe('mockBaseQuery', () => {
       const video = await addFile(project.id, file);
 
       await expect(upload(video.id, file)).rejects.toThrow(/"status":409/);
+    });
+  });
+
+  describe('превью исходника', () => {
+    it('отдаёт локальный blob загруженного файла по контракту /source', async () => {
+      await login();
+      const project = await createProject('Превью');
+      const file = new File([new Uint8Array(1000)], 'a.mp4', { type: 'video/mp4' });
+      const video = await addFile(project.id, file);
+
+      const source = await call<VideoSourceDto>(`/videos/${video.id}/source`);
+      expect(source.url).toBe('blob:mock');
+      expect(source.content_type).toBe('video/mp4');
+      expect(new Date(source.expires_at).getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('отвечает 409, если файла нет в демо, и 404 для чужого видео', async () => {
+      await login();
+      const project = await createProject('Без файла');
+      const imported = await post<VideoDto>(`/projects/${project.id}/videos/import`, {
+        url: 'https://example.com/watch?v=1',
+      });
+      const created = await post<VideoDto>(`/projects/${project.id}/videos`, { title: 'Пусто' });
+
+      expect((await raw(`/videos/${imported.id}/source`)).error).toMatchObject({ status: 409 });
+      expect((await raw(`/videos/${created.id}/source`)).error).toMatchObject({ status: 409 });
+      expect((await raw('/videos/nope/source')).error).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('настройки и порог', () => {
+    /** Обработанное видео на ~10 минут: моменты с разными оценками. */
+    async function processedVideo() {
+      const project = await createProject('Пороги');
+      const file = new File([new Uint8Array(150_000_000)], 'stream.mp4', { type: 'video/mp4' });
+      const video = await addFile(project.id, file);
+      await post(`/videos/${video.id}/process`);
+      vi.advanceTimersByTime(15_000);
+      return video;
+    }
+
+    it('отдаёт порог по умолчанию 60 и сохраняет новый для пользователя', async () => {
+      await login();
+      expect(await call<UserSettingsDto>('/settings')).toEqual({ min_score: 60 });
+
+      const saved = await call<UserSettingsDto>({
+        url: '/settings',
+        method: 'PATCH',
+        body: { min_score: 35 },
+      });
+      expect(saved).toEqual({ min_score: 35 });
+      expect(await call<UserSettingsDto>('/settings')).toEqual({ min_score: 35 });
+
+      // Имитация общая для всех тестов файла: возвращаем значение по умолчанию
+      await call({ url: '/settings', method: 'PATCH', body: { min_score: 60 } });
+    });
+
+    it('отклоняет порог вне 0..100 и не целое число', async () => {
+      await login();
+      for (const min_score of [-1, 101, 40.5, 'high']) {
+        const result = await raw({ url: '/settings', method: 'PATCH', body: { min_score } });
+        expect(result.error).toMatchObject({ status: 422 });
+      }
+    });
+
+    it('требует сессию', async () => {
+      expect((await raw('/settings')).error).toMatchObject({ status: 401 });
+    });
+
+    it('фильтрует моменты по min_score и порогу из настроек', async () => {
+      await login();
+      const video = await processedVideo();
+
+      const all = await call<HighlightListDto>(`/videos/${video.id}/highlights?min_score=0`);
+      expect(all.min_score).toBe(0);
+      expect(all.items.some((item) => item.score < 60)).toBe(true);
+
+      const byDefault = await call<HighlightListDto>(`/videos/${video.id}/highlights`);
+      expect(byDefault.min_score).toBe(60);
+      expect(byDefault.items.every((item) => item.score >= 60)).toBe(true);
+      expect(byDefault.items.length).toBeLessThan(all.items.length);
+
+      const strict = await call<HighlightListDto>({
+        url: `/videos/${video.id}/highlights`,
+        params: { min_score: 100 },
+      });
+      expect(strict.items).toEqual([]);
+
+      await call({ url: '/settings', method: 'PATCH', body: { min_score: 0 } });
+      const lowered = await call<HighlightListDto>(`/videos/${video.id}/highlights`);
+      expect(lowered.items).toHaveLength(all.items.length);
+      expect((await call<VideoStatusDto>(`/videos/${video.id}/status`)).status).toBe('completed');
+    });
+
+    it('отклоняет некорректный min_score', async () => {
+      await login();
+      const video = await processedVideo();
+      const result = await raw(`/videos/${video.id}/highlights?min_score=abc`);
+      expect(result.error).toMatchObject({ status: 422 });
+    });
+  });
+
+  describe('смена пароля', () => {
+    it('меняет пароль, оставляя сессию', async () => {
+      await login();
+      const result = await post('/auth/password', {
+        current_password: credentials.password,
+        new_password: 'brand new pass',
+      });
+      expect(result).toBeNull();
+      expect((await call<UserDto>('/auth/me')).username).toBe('streamer');
+
+      // Чтобы не влиять на остальные тесты
+      await post('/auth/password', {
+        current_password: 'brand new pass',
+        new_password: credentials.password,
+      });
+    });
+
+    it('отвечает 401 invalid_credentials при неверном текущем пароле', async () => {
+      await login();
+      const result = await raw({
+        url: '/auth/password',
+        method: 'POST',
+        body: { current_password: 'wrong password', new_password: 'brand new pass' },
+      });
+      expect(result.error).toEqual({
+        status: 401,
+        data: { error: { code: 'invalid_credentials', message: 'Неверный текущий пароль' } },
+      });
+    });
+
+    it('отклоняет слишком короткий новый пароль', async () => {
+      await login();
+      const result = await raw({
+        url: '/auth/password',
+        method: 'POST',
+        body: { current_password: credentials.password, new_password: 'short' },
+      });
+      expect(result.error).toMatchObject({ status: 422 });
     });
   });
 

@@ -271,3 +271,82 @@ def test_unconfigured_database_has_safe_error() -> None:
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "service_unavailable"
         assert client.get("/missing").json()["error"]["code"] == "http_error"
+
+
+def test_settings_threshold_and_password_change() -> None:
+    store: dict[UUID, Video] = {}
+    db = MemoryDb()
+    with client_for(store, db) as client, client_for(store, db) as other_device:
+        register(client, "tuner")
+        assert client.get("/api/v1/settings").json() == {"min_score": 60}
+        assert client.patch("/api/v1/settings", json={"min_score": 101}).status_code == 422
+        assert client.patch("/api/v1/settings", json={"min_score": 35}).json() == {"min_score": 35}
+        assert client.get("/api/v1/settings").json() == {"min_score": 35}
+
+        login = {"username": "tuner", "password": "password123"}
+        assert other_device.post("/api/v1/auth/login", json=login).status_code == 200
+        wrong = client.post(
+            "/api/v1/auth/password",
+            json={"current_password": "nope-nope", "new_password": "new-password-1"},
+        )
+        assert wrong.status_code == 401
+        changed = client.post(
+            "/api/v1/auth/password",
+            json={"current_password": "password123", "new_password": "new-password-1"},
+        )
+        assert changed.status_code == 204
+        # This session stays; other devices are signed out.
+        assert client.get("/api/v1/auth/me").status_code == 200
+        assert other_device.get("/api/v1/auth/me").status_code == 401
+        assert other_device.post("/api/v1/auth/login", json=login).status_code == 401
+        relogin = {"username": "tuner", "password": "new-password-1"}
+        assert other_device.post("/api/v1/auth/login", json=relogin).status_code == 200
+    with client_for(store, db) as anonymous:
+        assert anonymous.get("/api/v1/settings").status_code == 401
+
+
+def test_highlight_threshold_comes_from_settings_or_query() -> None:
+    video = make_video()
+    store = {video.id: video}
+    db = MemoryDb()
+    with client_for(store, db) as client:
+        register(client, "viewer")
+        db.projects[PROJECT.id].owner_id = next(iter(db.users))
+        url = f"/api/v1/videos/{video.id}/highlights"
+        assert client.get(url).json()["min_score"] == 60
+        client.patch("/api/v1/settings", json={"min_score": 25})
+        assert client.get(url).json()["min_score"] == 25
+        assert client.get(url + "?min_score=80").json()["min_score"] == 80
+        assert client.get(url + "?min_score=-1").status_code == 422
+
+
+class ViewStorage:
+    def sign_view(self, key: str, content_type: str, *, expires_in: int) -> str:
+        return f"https://files.test/{key}?type={content_type}&ttl={expires_in}"
+
+
+def test_video_source_link_for_the_player() -> None:
+    ready = make_video(title="С файлом")
+    ready.attach_video(
+        filename="source.mkv", storage_key=f"videos/{ready.id}/original/a.mkv", size=1, duration=9
+    )
+    empty = make_video(title="Без файла")
+    store = {ready.id: ready, empty.id: empty}
+    db = MemoryDb()
+    app = create_app(
+        Settings(_env_file=None, database_url=None),
+        lambda: MemoryUnitOfWork(store, db),
+        storage=ViewStorage(),  # type: ignore[arg-type]
+    )
+    with TestClient(app) as client, TestClient(app) as stranger:
+        register(client, "player")
+        register(stranger, "stranger")
+        db.projects[PROJECT.id].owner_id = next(
+            user.id for user in db.users.values() if user.username == "player"
+        )
+        source = client.get(f"/api/v1/videos/{ready.id}/source").json()
+        assert source["content_type"] == "video/webm"
+        assert source["url"].startswith(f"https://files.test/videos/{ready.id}/original/")
+        assert "ttl=21600" in source["url"]
+        assert client.get(f"/api/v1/videos/{empty.id}/source").status_code == 409
+        assert stranger.get(f"/api/v1/videos/{ready.id}/source").status_code == 404

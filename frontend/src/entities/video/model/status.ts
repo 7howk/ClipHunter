@@ -82,3 +82,14 @@ export function isFinalStatus(status: VideoStatus): boolean {
 export function isActiveStatus(status: VideoStatus): boolean {
   return status === 'importing' || status === 'processing';
 }
+
+/** У видео уже есть файл в хранилище, значит, у backend можно запросить ссылку на превью. */
+export function hasSourceFile(status: VideoStatus): boolean {
+  return (
+    status === 'uploaded' ||
+    status === 'processing' ||
+    status === 'completed' ||
+    status === 'no_highlights' ||
+    status === 'failed'
+  );
+}

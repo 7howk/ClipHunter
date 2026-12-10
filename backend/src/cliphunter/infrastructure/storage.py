@@ -114,6 +114,21 @@ class S3ObjectStorage:
         except (BotoCoreError, ClientError):
             raise ServiceUnavailable("Не удалось подготовить ссылку для скачивания") from None
 
+    def sign_view(self, key: str, content_type: str, *, expires_in: int) -> str:
+        try:
+            return self.public_client.generate_presigned_url(
+                "get_object",
+                Params={
+                    "Bucket": self.bucket,
+                    "Key": key,
+                    "ResponseContentType": content_type,
+                    "ResponseContentDisposition": "inline",
+                },
+                ExpiresIn=expires_in,
+            )
+        except (BotoCoreError, ClientError):
+            raise ServiceUnavailable("Не удалось подготовить ссылку на видео") from None
+
     def sign_internal(self, key: str, *, expires_in: int) -> str:
         try:
             return self.client.generate_presigned_url(

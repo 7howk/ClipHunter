@@ -1,4 +1,10 @@
-import { baseApi, type VideoDto, type VideoPageDto, type VideoStatusDto } from '@/shared/api';
+import {
+  baseApi,
+  type VideoDto,
+  type VideoPageDto,
+  type VideoSourceDto,
+  type VideoStatusDto,
+} from '@/shared/api';
 import { getVideoContentType } from '@/shared/config';
 
 /** Список видео проекта: тег `project-<id>` сбрасывается при любом изменении состава. */
@@ -35,6 +41,16 @@ export const videoApi = baseApi.injectEndpoints({
     getVideoStatus: build.query<VideoStatusDto, string>({
       query: (videoId) => `/videos/${videoId}/status`,
       providesTags: (_result, _error, videoId) => [{ type: 'Video', id: videoId }],
+    }),
+
+    /**
+     * Подписанная ссылка на исходник для плеера. Живёт 6 часов, поэтому кеш держим час;
+     * при ошибке воспроизведения ссылку перезапрашивают через refetch.
+     */
+    getVideoSource: build.query<VideoSourceDto, string>({
+      query: (videoId) => `/videos/${videoId}/source`,
+      keepUnusedDataFor: 3600,
+      providesTags: (_result, _error, videoId) => [{ type: 'Video', id: `source-${videoId}` }],
     }),
 
     /** Первый шаг загрузки файла: запись о видео без файла. */
@@ -99,6 +115,7 @@ export const videoApi = baseApi.injectEndpoints({
 export const {
   useListVideosQuery,
   useGetVideoQuery,
+  useGetVideoSourceQuery,
   useGetVideoStatusQuery,
   useCreateVideoMutation,
   useImportVideoMutation,

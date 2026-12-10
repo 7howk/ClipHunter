@@ -4,8 +4,14 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Request, Response
 
-from cliphunter.application.auth import LoginUser, LogoutUser, RegisterUser, SessionGrant
-from cliphunter.application.dto import Credentials, UserOutput
+from cliphunter.application.auth import (
+    ChangePassword,
+    LoginUser,
+    LogoutUser,
+    RegisterUser,
+    SessionGrant,
+)
+from cliphunter.application.dto import ChangePasswordInput, Credentials, UserOutput
 from cliphunter.presentation.http.dependencies import (
     SESSION_COOKIE,
     CurrentUser,
@@ -38,7 +44,10 @@ async def register(
     data: Credentials, uow: Transaction, request: Request, response: Response
 ) -> UserOutput:
     use_case = RegisterUser(
-        uow, request.app.state.password_hasher, session_ttl=session_ttl(request)
+        uow,
+        request.app.state.password_hasher,
+        session_ttl=session_ttl(request),
+        default_min_score=request.app.state.settings.highlight_min_score,
     )
     grant = await use_case.execute(data)
     set_session_cookie(request, response, grant)
@@ -69,3 +78,12 @@ async def logout(request: Request) -> Response:
 @router.get("/me", response_model=UserOutput, summary="Текущий пользователь")
 async def me(user: CurrentUser) -> UserOutput:
     return user
+
+
+@router.post("/password", status_code=204, summary="Сменить пароль")
+async def change_password(
+    data: ChangePasswordInput, user: CurrentUser, uow: Transaction, request: Request
+) -> Response:
+    token = request.cookies.get(SESSION_COOKIE, "")
+    await ChangePassword(uow, request.app.state.password_hasher).execute(user.id, token, data)
+    return Response(status_code=204)
