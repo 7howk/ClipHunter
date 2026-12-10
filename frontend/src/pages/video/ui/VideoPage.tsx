@@ -218,6 +218,7 @@ export function VideoPage() {
         highlights &&
         (highlights.items.length > 0 ? (
           <HighlightsWorkspace
+            key={video.id}
             video={video}
             highlights={highlights.items}
             minScore={highlights.min_score}

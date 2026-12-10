@@ -78,6 +78,13 @@ export interface VideoPageDto {
   offset: number;
 }
 
+/** Временная подписанная ссылка на исходник: действует 6 часов, поддерживает HTTP Range. */
+export interface VideoSourceDto {
+  url: string;
+  expires_at: string;
+  content_type: string;
+}
+
 /** VideoStatusDto: пустые stage и error backend не присылает. */
 export interface VideoStatusDto {
   id: string;

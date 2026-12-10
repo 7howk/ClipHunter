@@ -7,6 +7,7 @@ import type {
   UserDto,
   UserSettingsDto,
   VideoDto,
+  VideoSourceDto,
   VideoStatusDto,
 } from '../contracts';
 
@@ -205,6 +206,33 @@ describe('mockBaseQuery', () => {
       const video = await addFile(project.id, file);
 
       await expect(upload(video.id, file)).rejects.toThrow(/"status":409/);
+    });
+  });
+
+  describe('превью исходника', () => {
+    it('отдаёт локальный blob загруженного файла по контракту /source', async () => {
+      await login();
+      const project = await createProject('Превью');
+      const file = new File([new Uint8Array(1000)], 'a.mp4', { type: 'video/mp4' });
+      const video = await addFile(project.id, file);
+
+      const source = await call<VideoSourceDto>(`/videos/${video.id}/source`);
+      expect(source.url).toBe('blob:mock');
+      expect(source.content_type).toBe('video/mp4');
+      expect(new Date(source.expires_at).getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('отвечает 409, если файла нет в демо, и 404 для чужого видео', async () => {
+      await login();
+      const project = await createProject('Без файла');
+      const imported = await post<VideoDto>(`/projects/${project.id}/videos/import`, {
+        url: 'https://example.com/watch?v=1',
+      });
+      const created = await post<VideoDto>(`/projects/${project.id}/videos`, { title: 'Пусто' });
+
+      expect((await raw(`/videos/${imported.id}/source`)).error).toMatchObject({ status: 409 });
+      expect((await raw(`/videos/${created.id}/source`)).error).toMatchObject({ status: 409 });
+      expect((await raw('/videos/nope/source')).error).toMatchObject({ status: 404 });
     });
   });
 

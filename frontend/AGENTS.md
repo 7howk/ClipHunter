@@ -147,6 +147,9 @@ ESLint (`no-restricted-imports`) и Steiger (`npm run lint:fsd`).
 - **Видео:** `GET` и `DELETE /videos/{id}`; `GET /videos/{id}/status` (этап
   `downloading` при импорте, `error` при `import_failed` и `failed`);
   `POST /videos/{id}/upload`; `POST /videos/{id}/process`;
+  `GET /videos/{id}/source` (подписанная ссылка на исходник для плеера, 6 часов,
+  Range; 409, пока файла нет; локальный blob вкладки имеет приоритет, при ошибке
+  `<video>` ссылку перезапрашивают один раз);
   `GET /videos/{id}/highlights?min_score=` (без параметра применяется порог
   из настроек; `completed` с пустым списком значит «все моменты ниже порога»).
 - **Настройки:** `GET` и `PATCH /settings` (`min_score` 0..100, по умолчанию 60,

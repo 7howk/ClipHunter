@@ -7,6 +7,7 @@ import type {
   UserDto,
   UserSettingsDto,
   VideoDto,
+  VideoSourceDto,
   VideoStage,
   VideoStatusDto,
 } from '../contracts';
@@ -22,6 +23,7 @@ interface MockProject extends Omit<ProjectDto, 'video_count'> {
 
 interface MockVideo extends VideoDto {
   objectUrl: string | null;
+  contentType: string;
   importStartedAt: number | null;
   processStartedAt: number | null;
   error: string | null;
@@ -126,6 +128,7 @@ function seeded(seed: number) {
 function toVideoDto(video: MockVideo): VideoDto {
   const {
     objectUrl: _url,
+    contentType: _type,
     importStartedAt: _imp,
     processStartedAt: _started,
     error: _e,
@@ -251,6 +254,7 @@ function createVideoRecord(
     created_at: now(),
     updated_at: now(),
     objectUrl: null,
+    contentType: 'video/mp4',
     importStartedAt: null,
     processStartedAt: null,
     error: null,
@@ -420,9 +424,22 @@ export const mockDb = {
     video.file_size = file.size;
     video.duration = meta.duration;
     video.objectUrl = URL.createObjectURL(file);
+    video.contentType = file.type || 'video/mp4';
     video.status = 'uploaded';
     video.updated_at = now();
     return toVideoDto(video);
+  },
+
+  /** Исходник для превью: в демо есть только локально загруженный файл. */
+  getVideoSource(videoId: string): VideoSourceDto | null | undefined {
+    const video = ownVideo(videoId);
+    if (!video) return undefined;
+    if (!video.objectUrl) return null;
+    return {
+      url: video.objectUrl,
+      expires_at: new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString(),
+      content_type: video.contentType,
+    };
   },
 
   startProcessing(videoId: string): VideoDto | 'conflict' | undefined {

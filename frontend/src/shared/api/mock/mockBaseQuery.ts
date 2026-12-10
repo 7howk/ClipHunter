@@ -224,6 +224,14 @@ async function handleVideos({ verb, parts, params, body }: ParsedRequest): Promi
     return video ? { data: video } : notFound('Видео');
   }
 
+  if (action === 'source' && verb === 'GET') {
+    const source = mockDb.getVideoSource(videoId);
+    if (source === undefined) return notFound('Видео');
+    return source
+      ? { data: source }
+      : conflict('В демо-режиме превью есть только у файла, загруженного с этого устройства');
+  }
+
   if (action === 'process' && verb === 'POST') {
     const video = mockDb.startProcessing(videoId);
     if (video === 'conflict') {
